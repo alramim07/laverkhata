@@ -25,7 +25,9 @@ Steps:
 5. Run `cd frontend && npm install && npm run build` to produce `public/build`.
 6. Serve the project root with `php artisan serve`.
 
-All fonts, libraries and other assets are vendored inside the project. No CDN or remote asset URLs are used at runtime.
+The React app lives in `frontend/`. Its build is written to `public/build` and is not committed; rebuild it on each machine after checkout or deployment. Noto Sans Bengali and Inter are stored as local `.woff2` files in `public/fonts`.
+
+All fonts, libraries and other assets are vendored inside the project. No CDN or remote asset URLs are used at runtime; `FrontendBuildTest` fails if one appears in the built HTML or in `frontend/src`/`resources`.
 
 ## Tests
 
@@ -69,7 +71,7 @@ Deployment steps are finalised during the last implementation task. The target l
 |---|---|---|
 | 1. Repository foundation | complete | Git repo on `main`, origin set, `.gitignore` and README added. |
 | 2. Laravel application scaffold | complete | Laravel 12.77, Sanctum, Spatie Permission, Excel, mPDF; MariaDB test DB. |
-| 3. Frontend scaffold with vendored assets | pending | |
+| 3. Frontend scaffold with vendored assets | complete | React 19 + TypeScript + Vite + Tailwind; local fonts; no-CDN tests. |
 | 4. Tenancy foundation | pending | |
 | 5. Tamper-evident audit log | pending | |
 | 6. Owner authentication | pending | |
