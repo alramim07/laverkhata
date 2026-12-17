@@ -1,6 +1,6 @@
 # Laverkhata POS
 
-A multi-store, limit-gated point-of-sale SaaS for mobile and gadget shops. Built on Laravel 11 with a locally compiled React + TypeScript dashboard, designed for deployment on cPanel/shared hosting.
+A multi-store, limit-gated point-of-sale SaaS for mobile and gadget shops. Built on Laravel 12 with a locally compiled React + TypeScript dashboard, designed for deployment on cPanel/shared hosting.
 
 ## Overview
 
@@ -68,7 +68,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | Task | Status | Notes |
 |---|---|---|
 | 1. Repository foundation | complete | Git repo on `main`, origin set, `.gitignore` and README added. |
-| 2. Laravel application scaffold | pending | |
+| 2. Laravel application scaffold | complete | Laravel 12.77, Sanctum, Spatie Permission, Excel, mPDF; MariaDB test DB. |
 | 3. Frontend scaffold with vendored assets | pending | |
 | 4. Tenancy foundation | pending | |
 | 5. Tamper-evident audit log | pending | |
