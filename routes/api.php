@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\ManagerController;
 use App\Http\Controllers\Api\StoreController;
+use App\Http\Controllers\Api\TillSwitchController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {
@@ -16,6 +18,13 @@ Route::prefix('v1')->group(function (): void {
         Route::middleware('must.change.credentials')->get('me', [AuthController::class, 'me']);
 
         Route::post('stores', [StoreController::class, 'store'])
+            ->middleware('must.change.credentials');
+
+        Route::post('managers', [ManagerController::class, 'store'])
+            ->middleware('must.change.credentials');
+        Route::delete('managers/{manager}', [ManagerController::class, 'destroy'])
+            ->middleware('must.change.credentials');
+        Route::post('till/switch', [TillSwitchController::class, 'switch'])
             ->middleware('must.change.credentials');
     });
 });

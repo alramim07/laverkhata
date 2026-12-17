@@ -20,11 +20,15 @@ class Store extends Model
         'name',
         'slug',
         'status',
+        'settings_json',
     ];
 
     protected function casts(): array
     {
-        return ['status' => 'string'];
+        return [
+            'status' => 'string',
+            'settings_json' => 'array',
+        ];
     }
 
     public function owner(): BelongsTo

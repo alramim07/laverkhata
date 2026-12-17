@@ -12,6 +12,8 @@ Owner accounts are provisioned by the platform operator with `php artisan owner:
 
 `POST /api/v1/stores` creates a store under the authenticated owner. The owner row is locked with `SELECT ... FOR UPDATE` while the slug is normalized and the stored `store_count` is checked, so concurrent requests cannot bypass the limit. Repeating the same slug is idempotent and does not increment the count. An over-limit request returns HTTP 403 with `code: STORE_LIMIT_REACHED`, the exact message `upgrade your plan for get extra store`, the current count/limit and the configured contact number; the frontend keeps the Add Store button visible and opens the upgrade dialog.
 
+Shop Managers are created only by the owner via `POST /api/v1/managers` and removed with `DELETE /api/v1/managers/{id}`; a `ManagerPolicy` rejects any non-owner, and managers never receive owner tokens. Each manager has a hashed password and an optional hashed 4–6 digit PIN. `POST /api/v1/till/switch` verifies the PIN at the store, ends the current till session, starts a new one attributed to that manager in the audit log, and discards the cart unless the store's `settings_json.keep_cart` is true. A PIN is only a sign-in credential — it never authorizes approvals, voids or owner actions.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -81,7 +83,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 6. Owner authentication | complete | Sanctum tokens, dual login throttling, forced credential change, audited token rotation. |
 | 7. Platform provisioning command | complete | `owner:provision` with normalized/reserved subdomain check, temp password, `PlatformConfig` key/value store. |
 | 8. Store creation with plan limit | complete | Locked transactional creation, idempotent slug, exact 403 upgrade payload with contact number. |
-| 9. Shop Manager, PIN and switching | pending | |
+| 9. Shop Manager, PIN and switching | complete | Owner-only manager endpoints, hashed PIN, till sessions with audited attribution and keep-cart setting. |
 | 10. Owner landing page | pending | |
 | 11. Categories and brands | pending | |
 | 12. Products, variants, barcodes | pending | |
