@@ -1,0 +1,101 @@
+# Laverkhata POS
+
+A multi-store, limit-gated point-of-sale SaaS for mobile and gadget shops. Built on Laravel 11 with a locally compiled React + TypeScript dashboard, designed for deployment on cPanel/shared hosting.
+
+## Overview
+
+An owner buys the POS, receives credentials and a subdomain link, and changes their credentials on first login. The owner landing page shows summary numbers and the store list; with no store it shows zeros and an **Add Store** button. One store is included by default. Further stores require a plan limit set by the platform operator; clicking Add Store at the limit opens the "upgrade your plan for get extra store" dialog with a contact number. The owner can also add Shop Managers for a store.
+
+Stock and money records are append-only: no posted sale, payment, purchase, stock movement or journal entry is ever silently edited or deleted. Every sensitive action is written to a hash-chained audit log.
+
+## Local setup
+
+Requirements (verified on the development machine):
+
+- PHP 8.3 with Composer 2.x
+- MariaDB 10.x / MySQL 8 (local Laragon instance is used in development)
+- Node 20+ with npm 10+
+
+Steps:
+
+1. Copy `.env.example` to `.env` and set the local database credentials.
+2. Run `composer install`.
+3. Run `php artisan key:generate`.
+4. Run `php artisan migrate --seed` (once the migrations exist).
+5. Run `cd frontend && npm install && npm run build` to produce `public/build`.
+6. Serve the project root with `php artisan serve`.
+
+All fonts, libraries and other assets are vendored inside the project. No CDN or remote asset URLs are used at runtime.
+
+## Tests
+
+```bash
+php artisan test
+```
+
+Security guards:
+
+```bash
+php artisan audit:verify
+php artisan integrity:verify
+php artisan sql:safety
+```
+
+Each task in the implementation plan ends with the full suite passing, an update to the task table below, and a commit pushed to this repository.
+
+## Deploy to cPanel
+
+Deployment steps are finalised during the last implementation task. The target layout is:
+
+- document root points to `public/`;
+- PHP 8.2/8.3 with the required extensions;
+- MariaDB/MySQL database with a least-privilege runtime user;
+- wildcard subdomain and wildcard SSL for owner/store subdomains;
+- cron running the Laravel scheduler;
+- Cloudflare proxying the domain for DDoS protection, WAF and origin hiding;
+- encrypted off-site backups with a tested restore procedure.
+
+## Security notes
+
+- Tenant data is scoped by `owner_id` and `store_id` through an automatic global scope; the store context comes from the verified hostname and authenticated session, never from a request parameter.
+- All SQL uses parameterised Eloquent/Query Builder calls with allowlisted sort and filter fields.
+- Cookies are secure, HttpOnly and SameSite; CSRF protection, session rotation, lockout and rate limits are applied.
+- Uploads are type-checked, re-encoded and quarantined outside the web root; application code is hash-verified against a deploy-time manifest.
+- The audit log is append-only and hash-chained; the runtime database user has no permission to update or delete audit rows.
+
+## Task progress
+
+| Task | Status | Notes |
+|---|---|---|
+| 1. Repository foundation | complete | Git repo on `main`, origin set, `.gitignore` and README added. |
+| 2. Laravel application scaffold | pending | |
+| 3. Frontend scaffold with vendored assets | pending | |
+| 4. Tenancy foundation | pending | |
+| 5. Tamper-evident audit log | pending | |
+| 6. Owner authentication | pending | |
+| 7. Platform provisioning command | pending | |
+| 8. Store creation with plan limit | pending | |
+| 9. Shop Manager, PIN and switching | pending | |
+| 10. Owner landing page | pending | |
+| 11. Categories and brands | pending | |
+| 12. Products, variants, barcodes | pending | |
+| 13. Contacts | pending | |
+| 14. Product import/export | pending | |
+| 15. Device compatibility | pending | |
+| 16. Purchase workflow | pending | |
+| 17. Stock ledger and costing | pending | |
+| 18. Adjustments, returns, history | pending | |
+| 19. Pricing, VAT, discounts | pending | |
+| 20. Invoice creation | pending | |
+| 21. Invoice printing | pending | |
+| 22. Sales returns | pending | |
+| 23. Warranties | pending | |
+| 24. Expenses, payments, cash | pending | |
+| 25. Reports and exports | pending | |
+| 26. Store dashboard | pending | |
+| 27. Settings and audit viewer | pending | |
+| 28. Notifications and alerts | pending | |
+| 29. Upload quarantine and integrity | pending | |
+| 30. Rate limits, headers, SQLi guard | pending | |
+| 31. Scheduler, backups, restore drill | pending | |
+| 32. Full verification and release | pending | |
