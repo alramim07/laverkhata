@@ -4,7 +4,7 @@ A multi-store, limit-gated point-of-sale SaaS for mobile and gadget shops. Built
 
 ## Overview
 
-An owner buys the POS, receives credentials and a subdomain link, and changes their credentials on first login. The owner landing page shows summary numbers and the store list; with no store it shows zeros and an **Add Store** button. One store is included by default. Further stores require a plan limit set by the platform operator; clicking Add Store at the limit opens the "upgrade your plan for get extra store" dialog with a contact number. The owner can also add Shop Managers for a store.
+An owner buys the POS, receives credentials and a subdomain link, and changes their credentials on first login. Login issues a Sanctum token; `POST /api/v1/auth/credentials` changes the temporary credentials and revokes all other tokens. Login is throttled to 5 attempts per 15 minutes per IP and per email, and lockouts are audited. The owner landing page shows summary numbers and the store list; with no store it shows zeros and an **Add Store** button. One store is included by default. Further stores require a plan limit set by the platform operator; clicking Add Store at the limit opens the "upgrade your plan for get extra store" dialog with a contact number. The owner can also add Shop Managers for a store.
 
 Stock and money records are append-only: no posted sale, payment, purchase, stock movement or journal entry is ever silently edited or deleted. Every sensitive action is written to a hash-chained audit log.
 
@@ -74,7 +74,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 3. Frontend scaffold with vendored assets | complete | React 19 + TypeScript + Vite + Tailwind; local fonts; no-CDN tests. |
 | 4. Tenancy foundation | complete | ULID models, automatic tenant scope, fail-closed queries, hostname resolution. |
 | 5. Tamper-evident audit log | complete | Hash-chained append-only log, `audit:verify` command, DB grant guidance. |
-| 6. Owner authentication | pending | |
+| 6. Owner authentication | complete | Sanctum tokens, dual login throttling, forced credential change, audited token rotation. |
 | 7. Platform provisioning command | pending | |
 | 8. Store creation with plan limit | pending | |
 | 9. Shop Manager, PIN and switching | pending | |
