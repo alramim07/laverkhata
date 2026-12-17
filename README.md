@@ -8,6 +8,8 @@ An owner buys the POS, receives credentials and a subdomain link, and changes th
 
 Stock and money records are append-only: no posted sale, payment, purchase, stock movement or journal entry is ever silently edited or deleted. Every sensitive action is written to a hash-chained audit log.
 
+Owner accounts are provisioned by the platform operator with `php artisan owner:provision {email} {subdomain} {--limit=1}`. The command creates a strong temporary password (shown once), assigns a normalized unique subdomain with reserved-name protection, and forces a credential change on first login. The operator stores the upgrade contact number with `PlatformConfig::set('upgrade_contact_number', '+880...')`; it is read back at the store limit.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -75,7 +77,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 4. Tenancy foundation | complete | ULID models, automatic tenant scope, fail-closed queries, hostname resolution. |
 | 5. Tamper-evident audit log | complete | Hash-chained append-only log, `audit:verify` command, DB grant guidance. |
 | 6. Owner authentication | complete | Sanctum tokens, dual login throttling, forced credential change, audited token rotation. |
-| 7. Platform provisioning command | pending | |
+| 7. Platform provisioning command | complete | `owner:provision` with normalized/reserved subdomain check, temp password, `PlatformConfig` key/value store. |
 | 8. Store creation with plan limit | pending | |
 | 9. Shop Manager, PIN and switching | pending | |
 | 10. Owner landing page | pending | |

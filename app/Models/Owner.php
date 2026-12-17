@@ -22,6 +22,7 @@ class Owner extends Model implements AuthenticatableContract
     protected $fillable = [
         'name',
         'email',
+        'subdomain',
         'password',
         'store_limit',
         'must_change_password',
