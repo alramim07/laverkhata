@@ -63,7 +63,7 @@ Deployment steps are finalised during the last implementation task. The target l
 - All SQL uses parameterised Eloquent/Query Builder calls with allowlisted sort and filter fields.
 - Cookies are secure, HttpOnly and SameSite; CSRF protection, session rotation, lockout and rate limits are applied.
 - Uploads are type-checked, re-encoded and quarantined outside the web root; application code is hash-verified against a deploy-time manifest.
-- The audit log is append-only and hash-chained; the runtime database user has no permission to update or delete audit rows.
+- The audit log is append-only and hash-chained; the runtime database user has no permission to update or delete audit rows. `php artisan audit:verify` recomputes every hash and exits non-zero on tampering.
 
 ## Task progress
 
@@ -73,7 +73,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 2. Laravel application scaffold | complete | Laravel 12.77, Sanctum, Spatie Permission, Excel, mPDF; MariaDB test DB. |
 | 3. Frontend scaffold with vendored assets | complete | React 19 + TypeScript + Vite + Tailwind; local fonts; no-CDN tests. |
 | 4. Tenancy foundation | complete | ULID models, automatic tenant scope, fail-closed queries, hostname resolution. |
-| 5. Tamper-evident audit log | pending | |
+| 5. Tamper-evident audit log | complete | Hash-chained append-only log, `audit:verify` command, DB grant guidance. |
 | 6. Owner authentication | pending | |
 | 7. Platform provisioning command | pending | |
 | 8. Store creation with plan limit | pending | |
