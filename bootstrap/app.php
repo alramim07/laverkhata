@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\StoreLimitReachedException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -18,5 +19,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
-        //
+        $exceptions->render(static function (StoreLimitReachedException $exception) {
+            return response()->json($exception->payload(), 403);
+        });
     })->create();

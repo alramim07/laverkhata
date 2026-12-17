@@ -25,6 +25,7 @@ class Owner extends Model implements AuthenticatableContract
         'subdomain',
         'password',
         'store_limit',
+        'store_count',
         'must_change_password',
     ];
 
@@ -34,6 +35,7 @@ class Owner extends Model implements AuthenticatableContract
     {
         return [
             'store_limit' => 'integer',
+            'store_count' => 'integer',
             'must_change_password' => 'boolean',
         ];
     }
