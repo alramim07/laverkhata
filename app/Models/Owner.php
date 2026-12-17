@@ -1,0 +1,39 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Concerns\HasUlids;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class Owner extends Model
+{
+    use HasFactory;
+    use HasUlids;
+
+    protected $fillable = [
+        'name',
+        'email',
+        'password',
+        'store_limit',
+        'must_change_password',
+    ];
+
+    protected $hidden = ['password'];
+
+    protected function casts(): array
+    {
+        return [
+            'store_limit' => 'integer',
+            'must_change_password' => 'boolean',
+        ];
+    }
+
+    public function stores(): HasMany
+    {
+        return $this->hasMany(Store::class);
+    }
+}

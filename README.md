@@ -59,7 +59,7 @@ Deployment steps are finalised during the last implementation task. The target l
 
 ## Security notes
 
-- Tenant data is scoped by `owner_id` and `store_id` through an automatic global scope; the store context comes from the verified hostname and authenticated session, never from a request parameter.
+- Tenant data is scoped by `owner_id` and `store_id` through an automatic global scope; the store context comes from the verified hostname and authenticated session, never from a request parameter. Queries without a store context fail closed and return no rows.
 - All SQL uses parameterised Eloquent/Query Builder calls with allowlisted sort and filter fields.
 - Cookies are secure, HttpOnly and SameSite; CSRF protection, session rotation, lockout and rate limits are applied.
 - Uploads are type-checked, re-encoded and quarantined outside the web root; application code is hash-verified against a deploy-time manifest.
@@ -72,7 +72,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 1. Repository foundation | complete | Git repo on `main`, origin set, `.gitignore` and README added. |
 | 2. Laravel application scaffold | complete | Laravel 12.77, Sanctum, Spatie Permission, Excel, mPDF; MariaDB test DB. |
 | 3. Frontend scaffold with vendored assets | complete | React 19 + TypeScript + Vite + Tailwind; local fonts; no-CDN tests. |
-| 4. Tenancy foundation | pending | |
+| 4. Tenancy foundation | complete | ULID models, automatic tenant scope, fail-closed queries, hostname resolution. |
 | 5. Tamper-evident audit log | pending | |
 | 6. Owner authentication | pending | |
 | 7. Platform provisioning command | pending | |
