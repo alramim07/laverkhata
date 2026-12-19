@@ -15,6 +15,7 @@ use App\Models\SaleItem;
 use App\Models\SalesPayment;
 use App\Models\SerializedUnit;
 use App\Models\StockBalance;
+use App\Models\Warranty;
 use App\Services\DiscountPolicy;
 use App\Services\InvoiceNumberGenerator;
 use App\Services\PricingService;
@@ -104,8 +105,6 @@ final class CreateInvoice
                     $units[] = $unit;
                 }
 
-                // Client-supplied unit_price / net_amount are never trusted; the
-                // authoritative price is the product's sale price.
                 $quote = $this->pricing->quote(
                     $product,
                     $quantity,
@@ -165,16 +164,23 @@ final class CreateInvoice
                 /** @var Product $product */
                 $product = $line['product'];
 
-                SaleItem::query()->create([
+                $hasSerializedUnits = count($line['units']) > 0;
+                $firstUnit = $hasSerializedUnits ? $line['units'][0] : null;
+
+                $saleItem = SaleItem::query()->create([
                     'owner_id' => $owner->id,
                     'store_id' => $store->id,
                     'sale_invoice_id' => $invoice->id,
                     'product_id' => $product->id,
-                    'serialized_unit_id' => $line['units'][0]->id ?? null,
+                    'serialized_unit_id' => $firstUnit?->id,
                     'quantity' => $line['quantity'],
                     'unit_price' => Money::round((string) $product->sale_price, 4),
                     'net_amount' => $lineNet,
                     'vat_amount' => $lineVat,
+                    'warranty_start_date' => $hasSerializedUnits ? now()->toDateString() : null,
+                    'warranty_end_date' => $hasSerializedUnits && $product->warranty_months
+                        ? now()->addMonths($product->warranty_months)->toDateString()
+                        : null,
                 ]);
 
                 foreach ($line['units'] as $unit) {
@@ -182,6 +188,22 @@ final class CreateInvoice
                     $unit->status = 'sold';
                     $unit->sold_at = now();
                     $unit->save();
+
+                    if ($product->warranty_months > 0) {
+                        $start = now()->toDateString();
+                        $end = now()->addMonths($product->warranty_months)->toDateString();
+
+                        Warranty::query()->create([
+                            'owner_id' => $owner->id,
+                            'store_id' => $store->id,
+                            'sale_invoice_id' => $invoice->id,
+                            'serialized_unit_id' => $unit->id,
+                            'start_date' => $start,
+                            'end_date' => $end,
+                            'months' => $product->warranty_months,
+                            'status' => 'available',
+                        ]);
+                    }
                 }
 
                 $this->postMovement->execute(

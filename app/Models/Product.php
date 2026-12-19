@@ -26,7 +26,15 @@ class Product extends TenantModel
         'sale_price',
         'serialization_policy',
         'low_stock_threshold',
+        'warranty_months',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'warranty_months' => 'integer',
+        ];
+    }
 
     public function store(): BelongsTo
     {

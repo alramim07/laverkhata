@@ -6,6 +6,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class SerializedUnit extends TenantModel
 {
@@ -30,5 +31,10 @@ class SerializedUnit extends TenantModel
             'received_at' => 'datetime',
             'sold_at' => 'datetime',
         ];
+    }
+
+    public function product(): BelongsTo
+    {
+        return $this->belongsTo(Product::class);
     }
 }

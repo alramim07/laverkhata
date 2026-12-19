@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\OwnerDashboardController;
 use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\ProductImportController;
 use App\Http\Controllers\Api\SaleReturnController;
+use App\Http\Controllers\Api\WarrantyController;
 use App\Http\Controllers\Api\PurchaseController;
 use App\Http\Controllers\Api\StockAdjustmentController;
 use App\Http\Controllers\Api\StockHistoryController;
@@ -109,5 +110,9 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('must.change.credentials');
         Route::post('sale-returns/{saleReturn}/approve', [SaleReturnController::class, 'approve'])
             ->middleware(['owner.only', 'must.change.credentials']);
+        Route::post('warranty/claims', [WarrantyController::class, 'storeClaim'])
+            ->middleware('must.change.credentials');
+        Route::get('warranty/claims', [WarrantyController::class, 'index'])
+            ->middleware('must.change.credentials');
     });
 });
