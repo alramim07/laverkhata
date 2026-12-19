@@ -38,6 +38,8 @@ Pricing uses decimal-string arithmetic (`Money`, bc math): inclusive VAT extract
 
 `GET /api/v1/invoices/{invoice}/print?store_id=...&format=a4|thermal80` renders A4 or 80mm thermal PDFs via mPDF using the vendored `public/fonts/noto-bengali.ttf`; output contains no remote font/CSS URLs and user text is escaped.
 
+Returns are requested with `POST /api/v1/invoices/{invoice}/void` (manager allowed) and approved only by owners via `POST /api/v1/sale-returns/{return}/approve`. Returned goods are classified as sellable/damaged/quarantine/repair; only sellable goods post a `return_in` ledger movement, the original invoice is never deleted, and approval is audited.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -120,7 +122,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 19. Pricing, VAT, discounts | pending | |
 | 20. Invoice creation | complete | Concurrency-safe invoices with server-side totals, per-store numbering, split payments and audit. |
 | 21. Invoice printing | complete | A4 and 80mm thermal PDFs with vendored local Bangla font. |
-| 22. Sales returns | pending | |
+| 22. Sales returns | complete | Owner-approved returns with classification and no hard deletes. |
 | 23. Warranties | pending | |
 | 24. Expenses, payments, cash | pending | |
 | 25. Reports and exports | pending | |
