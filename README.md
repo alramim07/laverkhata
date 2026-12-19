@@ -32,6 +32,8 @@ Stock uses an append-only `stock_ledgers` table plus `stock_balances` projection
 
 Stock adjustments require a reason; managers can request adjustments but only owners can approve (`/api/v1/stock-adjustments/{id}/approve`). Approved adjustments post ledger movements (no ledger deletion). Purchase returns post reversal `return_out` movements with audit. `GET /api/v1/stock-history` lists in/out movements with source links.
 
+Pricing uses decimal-string arithmetic (`Money`, bc math): inclusive VAT extracts embedded VAT from the discounted net, exclusive VAT adds tax on top, and final amounts round to 2 decimals. Discount caps are policy-controlled; manager below-cost sales are blocked unless the owner-configured flag allows them, in which case the quote marks `requires_owner_approval`.
+
 ## Local setup
 
 Requirements (verified on the development machine):
