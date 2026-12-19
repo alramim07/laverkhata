@@ -42,6 +42,8 @@ Returns are requested with `POST /api/v1/invoices/{invoice}/void` (manager allow
 
 Warranties are created at sale time for serialized units, copying the product's `warranty_months` into the warranty record (immutable even if the product policy changes later). `POST /api/v1/warranty/claims` lets managers record claims (transitions warranty to `claimed`), while owners can list claims.
 
+Expenses are submitted by managers, approved/rejected by owners (self-approval rejected). Payment accounts track opening balances. Cash register sessions compute expected cash as: `opening_cash + cash_sales + collections − refunds − approved_expenses − supplier_payments ± transfers`; closing compares actual vs expected and audits the difference. Closed sessions are immutable.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -126,7 +128,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 21. Invoice printing | complete | A4 and 80mm thermal PDFs with vendored local Bangla font. |
 | 22. Sales returns | complete | Owner-approved returns with classification and no hard deletes. |
 | 23. Warranties | complete | Immutable sale-line warranty dates; manager claim recording. |
-| 24. Expenses, payments, cash | pending | |
+| 24. Expenses, payments, cash | complete | Owner-approved expenses; cash reconciliation with expected formula. |
 | 25. Reports and exports | pending | |
 | 26. Store dashboard | pending | |
 | 27. Settings and audit viewer | pending | |

@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\ProductImportController;
 use App\Http\Controllers\Api\SaleReturnController;
 use App\Http\Controllers\Api\WarrantyController;
+use App\Http\Controllers\Api\FinanceController;
 use App\Http\Controllers\Api\PurchaseController;
 use App\Http\Controllers\Api\StockAdjustmentController;
 use App\Http\Controllers\Api\StockHistoryController;
@@ -114,5 +115,26 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('must.change.credentials');
         Route::get('warranty/claims', [WarrantyController::class, 'index'])
             ->middleware('must.change.credentials');
+
+        Route::get('expenses', [FinanceController::class, 'indexExpenses'])
+            ->middleware('must.change.credentials');
+        Route::post('expenses', [FinanceController::class, 'storeExpense'])
+            ->middleware('must.change.credentials');
+        Route::post('expenses/{expense}/approve', [FinanceController::class, 'approveExpense'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::post('expenses/{expense}/reject', [FinanceController::class, 'rejectExpense'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+
+        Route::get('payment-accounts', [FinanceController::class, 'indexPaymentAccounts'])
+            ->middleware('must.change.credentials');
+        Route::post('payment-accounts', [FinanceController::class, 'storePaymentAccount'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+
+        Route::get('cash-sessions', [FinanceController::class, 'indexCashSessions'])
+            ->middleware('must.change.credentials');
+        Route::post('cash-sessions', [FinanceController::class, 'openCashSession'])
+            ->middleware('must.change.credentials');
+        Route::post('cash-sessions/{session}/close', [FinanceController::class, 'closeCashSession'])
+            ->middleware(['owner.only', 'must.change.credentials']);
     });
 });
