@@ -16,6 +16,7 @@
 /storage/framework/cache/*
 /storage/framework/sessions/*
 /storage/framework/views/*
+/storage/framework/mpdf/*
 /bootstrap/cache/*.php
 /.phpunit.cache
 /.phpunit.result.cache

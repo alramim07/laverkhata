@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\CompatibilityController;
 use App\Http\Controllers\Api\ContactController;
 use App\Http\Controllers\Api\InvoiceController;
+use App\Http\Controllers\Api\InvoicePrintController;
 use App\Http\Controllers\Api\ManagerController;
 use App\Http\Controllers\Api\OwnerDashboardController;
 use App\Http\Controllers\Api\ProductController;
@@ -100,6 +101,8 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('must.change.credentials');
 
         Route::post('invoices', [InvoiceController::class, 'store'])
+            ->middleware('must.change.credentials');
+        Route::get('invoices/{invoice}/print', [InvoicePrintController::class, 'show'])
             ->middleware('must.change.credentials');
     });
 });

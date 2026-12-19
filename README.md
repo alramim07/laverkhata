@@ -36,6 +36,8 @@ Pricing uses decimal-string arithmetic (`Money`, bc math): inclusive VAT extract
 
 `POST /api/v1/invoices` creates invoices with server-side totals (client-supplied `unit_price`/`net_amount` are ignored), immutable per-store invoice numbers, row-locked serialized units and stock balances, split payments and an audit entry. Concurrent checkouts of the last serialized unit yield exactly one successful invoice.
 
+`GET /api/v1/invoices/{invoice}/print?store_id=...&format=a4|thermal80` renders A4 or 80mm thermal PDFs via mPDF using the vendored `public/fonts/noto-bengali.ttf`; output contains no remote font/CSS URLs and user text is escaped.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -117,7 +119,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 18. Adjustments, returns, history | pending | |
 | 19. Pricing, VAT, discounts | pending | |
 | 20. Invoice creation | complete | Concurrency-safe invoices with server-side totals, per-store numbering, split payments and audit. |
-| 21. Invoice printing | pending | |
+| 21. Invoice printing | complete | A4 and 80mm thermal PDFs with vendored local Bangla font. |
 | 22. Sales returns | pending | |
 | 23. Warranties | pending | |
 | 24. Expenses, payments, cash | pending | |

@@ -6,6 +6,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class SaleItem extends TenantModel
 {
@@ -34,5 +35,10 @@ class SaleItem extends TenantModel
             'warranty_start_date' => 'date',
             'warranty_end_date' => 'date',
         ];
+    }
+
+    public function product(): BelongsTo
+    {
+        return $this->belongsTo(Product::class);
     }
 }
