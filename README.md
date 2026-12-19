@@ -28,6 +28,8 @@ Device compatibility links products (optionally variants) to store-scoped device
 
 Purchases use an explicit state machine (`draft -> pending_approval -> approved_awaiting_receipt -> partially_received/received_awaiting_final_confirmation -> finalized`; rejects/cancels guarded). Managers can submit/receive for their store; owner-only approval/rejection/finalization is enforced (owner-only routes use `owner.only`). Illegal transitions return `409 INVALID_PURCHASE_TRANSITION`.
 
+Stock uses an append-only `stock_ledgers` table plus `stock_balances` projections and `serialized_units`. `PostMovement` posts signed movements in a transaction with row-locked balance updates; negative stock is rejected. Weighted average cost is computed with DECIMAL strings (`WeightedAverageCost`, bc math). `php artisan stock:reconcile` recomputes balances from ledger totals and reports mismatches.
+
 ## Local setup
 
 Requirements (verified on the development machine):
