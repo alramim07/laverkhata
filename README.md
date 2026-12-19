@@ -34,6 +34,8 @@ Stock adjustments require a reason; managers can request adjustments but only ow
 
 Pricing uses decimal-string arithmetic (`Money`, bc math): inclusive VAT extracts embedded VAT from the discounted net, exclusive VAT adds tax on top, and final amounts round to 2 decimals. Discount caps are policy-controlled; manager below-cost sales are blocked unless the owner-configured flag allows them, in which case the quote marks `requires_owner_approval`.
 
+`POST /api/v1/invoices` creates invoices with server-side totals (client-supplied `unit_price`/`net_amount` are ignored), immutable per-store invoice numbers, row-locked serialized units and stock balances, split payments and an audit entry. Concurrent checkouts of the last serialized unit yield exactly one successful invoice.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -114,7 +116,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 17. Stock ledger and costing | pending | |
 | 18. Adjustments, returns, history | pending | |
 | 19. Pricing, VAT, discounts | pending | |
-| 20. Invoice creation | pending | |
+| 20. Invoice creation | complete | Concurrency-safe invoices with server-side totals, per-store numbering, split payments and audit. |
 | 21. Invoice printing | pending | |
 | 22. Sales returns | pending | |
 | 23. Warranties | pending | |

@@ -1,0 +1,218 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Actions\Sale;
+
+use App\Actions\Stock\PostMovement;
+use App\Contracts\AuditLogger;
+use App\Domain\Pricing\Money;
+use App\Domain\Pricing\VatMode;
+use App\Models\Customer;
+use App\Models\Product;
+use App\Models\SaleInvoice;
+use App\Models\SaleItem;
+use App\Models\SalesPayment;
+use App\Models\SerializedUnit;
+use App\Models\StockBalance;
+use App\Services\DiscountPolicy;
+use App\Services\InvoiceNumberGenerator;
+use App\Services\PricingService;
+use App\Tenancy\TenantContext;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+
+final class CreateInvoice
+{
+    public function __construct(
+        private readonly InvoiceNumberGenerator $numbers,
+        private readonly PricingService $pricing,
+        private readonly DiscountPolicy $discounts,
+        private readonly PostMovement $postMovement,
+        private readonly AuditLogger $audit,
+    ) {
+    }
+
+    /**
+     * @param array<int,array<string,mixed>> $lines
+     * @param array<int,array<string,mixed>> $payments
+     * @param array<string,mixed> $options
+     */
+    public function execute(
+        array $lines,
+        ?string $customerId,
+        array $payments,
+        ?string $discount,
+        VatMode $mode,
+        array $options = [],
+    ): SaleInvoice {
+        $store = TenantContext::store();
+        $owner = TenantContext::owner();
+
+        if ($lines === []) {
+            throw new InvalidArgumentException('At least one line is required.');
+        }
+        if ($customerId !== null && Customer::query()->whereKey($customerId)->where('store_id', $store->id)->doesntExist()) {
+            throw new InvalidArgumentException('Customer does not belong to the active store.');
+        }
+
+        return DB::transaction(function () use ($store, $owner, $lines, $customerId, $payments, $discount, $mode, $options): SaleInvoice {
+            $invoiceNumber = $this->numbers->next($store);
+            $vatRate = (string) ($store->settings_json['vat_rate'] ?? '0.0000');
+            $role = (string) ($options['actor_role'] ?? 'owner');
+            $allowBelowCost = (bool) ($options['allow_below_cost'] ?? false);
+
+            $grossSum = '0.00';
+            $prepared = [];
+
+            foreach ($lines as $line) {
+                $quantity = (int) ($line['quantity'] ?? 0);
+                if ($quantity <= 0) {
+                    throw new InvalidArgumentException('Quantity must be positive.');
+                }
+
+                $product = Product::query()->find($line['product_id'] ?? '');
+                if ($product === null || (string) $product->store_id !== (string) $store->id) {
+                    throw new InvalidArgumentException('Product does not belong to the active store.');
+                }
+
+                $unitIds = array_values((array) ($line['serialized_unit_ids'] ?? []));
+                if ($product->serialization_policy !== 'none') {
+                    if (count($unitIds) !== $quantity) {
+                        throw new InvalidArgumentException('Serialized units are required for this product.');
+                    }
+                } elseif ($unitIds !== []) {
+                    throw new InvalidArgumentException('This product does not use serialized units.');
+                }
+
+                $unitCost = (string) (StockBalance::query()
+                    ->where('store_id', $store->id)
+                    ->where('product_id', $product->id)
+                    ->value('weighted_average_cost') ?? $product->purchase_price);
+
+                $units = [];
+                foreach ($unitIds as $unitId) {
+                    $unit = SerializedUnit::query()
+                        ->whereKey($unitId)
+                        ->where('product_id', $product->id)
+                        ->where('status', 'in_stock')
+                        ->lockForUpdate()
+                        ->first();
+                    if ($unit === null) {
+                        throw new InvalidArgumentException('A serialized unit is no longer available.');
+                    }
+                    $units[] = $unit;
+                }
+
+                // Client-supplied unit_price / net_amount are never trusted; the
+                // authoritative price is the product's sale price.
+                $quote = $this->pricing->quote(
+                    $product,
+                    $quantity,
+                    (string) $product->sale_price,
+                    null,
+                    $mode,
+                    $vatRate,
+                    $unitCost,
+                    ['actor_role' => $role, 'allow_below_cost' => $allowBelowCost],
+                );
+
+                $grossSum = Money::add($grossSum, $quote['gross'], 2);
+                $prepared[] = [
+                    'product' => $product,
+                    'quantity' => $quantity,
+                    'units' => $units,
+                    'unit_cost' => $unitCost,
+                    'gross' => $quote['gross'],
+                ];
+            }
+
+            $net = $this->discounts->apply($grossSum, $discount, $options['discount_cap_percent'] ?? null);
+            $vatAmount = '0.00';
+            if (Money::cmp($vatRate, '0') > 0) {
+                $vatAmount = $mode === VatMode::Inclusive
+                    ? Money::round(Money::sub($net, Money::div($net, Money::add('1', Money::div($vatRate, '100', 8), 8), 8), 8), 2)
+                    : Money::round(Money::div(Money::mul($net, $vatRate, 8), '100', 8), 2);
+            }
+            $total = $mode === VatMode::Inclusive ? $net : Money::round(Money::add($net, $vatAmount, 8), 2);
+
+            $paid = '0.00';
+            foreach ($payments as $payment) {
+                $paid = Money::add($paid, (string) ($payment['amount'] ?? '0'), 2);
+            }
+            if (Money::cmp($paid, $total) < 0) {
+                throw new InvalidArgumentException('Payments do not cover the invoice total.');
+            }
+
+            $invoice = SaleInvoice::query()->create([
+                'owner_id' => $owner->id,
+                'store_id' => $store->id,
+                'customer_id' => $customerId,
+                'invoice_number' => $invoiceNumber,
+                'net_amount' => $net,
+                'vat_amount' => $vatAmount,
+                'total_amount' => $total,
+                'status' => 'completed',
+            ]);
+
+            foreach ($prepared as $line) {
+                $share = Money::div(Money::mul($line['gross'], $net, 8), $grossSum, 8);
+                $lineNet = Money::round($share, 2);
+                $lineVat = Money::cmp($vatAmount, '0') > 0
+                    ? Money::round(Money::div(Money::mul($vatAmount, $line['gross'], 8), $grossSum, 8), 2)
+                    : '0.00';
+
+                /** @var Product $product */
+                $product = $line['product'];
+
+                SaleItem::query()->create([
+                    'owner_id' => $owner->id,
+                    'store_id' => $store->id,
+                    'sale_invoice_id' => $invoice->id,
+                    'product_id' => $product->id,
+                    'serialized_unit_id' => $line['units'][0]->id ?? null,
+                    'quantity' => $line['quantity'],
+                    'unit_price' => Money::round((string) $product->sale_price, 4),
+                    'net_amount' => $lineNet,
+                    'vat_amount' => $lineVat,
+                ]);
+
+                foreach ($line['units'] as $unit) {
+                    /** @var SerializedUnit $unit */
+                    $unit->status = 'sold';
+                    $unit->sold_at = now();
+                    $unit->save();
+                }
+
+                $this->postMovement->execute(
+                    'sale',
+                    $product,
+                    $line['quantity'],
+                    'sale_invoice',
+                    $invoice->id,
+                    ['unit_cost' => $line['unit_cost']],
+                );
+            }
+
+            foreach ($payments as $payment) {
+                SalesPayment::query()->create([
+                    'owner_id' => $owner->id,
+                    'store_id' => $store->id,
+                    'sale_invoice_id' => $invoice->id,
+                    'method' => (string) ($payment['method'] ?? 'cash'),
+                    'amount' => Money::round((string) ($payment['amount'] ?? '0'), 2),
+                    'created_at' => now(),
+                ]);
+            }
+
+            $this->audit->record('sale.invoice_created', 'sale_invoice', $invoice->id, null, [
+                'invoice_number' => $invoiceNumber,
+                'net_amount' => $net,
+                'vat_amount' => $vatAmount,
+                'total_amount' => $total,
+            ]);
+
+            return $invoice;
+        });
+    }
+}

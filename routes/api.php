@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\BrandController;
 use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\CompatibilityController;
 use App\Http\Controllers\Api\ContactController;
+use App\Http\Controllers\Api\InvoiceController;
 use App\Http\Controllers\Api\ManagerController;
 use App\Http\Controllers\Api\OwnerDashboardController;
 use App\Http\Controllers\Api\ProductController;
@@ -96,6 +97,9 @@ Route::prefix('v1')->group(function (): void {
         Route::post('stock-adjustments/{stockAdjustment}/approve', [StockAdjustmentController::class, 'approve'])
             ->middleware(['owner.only', 'must.change.credentials']);
         Route::get('stock-history', [StockHistoryController::class, 'index'])
+            ->middleware('must.change.credentials');
+
+        Route::post('invoices', [InvoiceController::class, 'store'])
             ->middleware('must.change.credentials');
     });
 });
