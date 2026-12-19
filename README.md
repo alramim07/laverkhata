@@ -14,6 +14,8 @@ Owner accounts are provisioned by the platform operator with `php artisan owner:
 
 Shop Managers are created only by the owner via `POST /api/v1/managers` and removed with `DELETE /api/v1/managers/{id}`; a `ManagerPolicy` rejects any non-owner, and managers never receive owner tokens. Each manager has a hashed password and an optional hashed 4–6 digit PIN. `POST /api/v1/till/switch` verifies the PIN at the store, ends the current till session, starts a new one attributed to that manager in the audit log, and discards the cart unless the store's `settings_json.keep_cart` is true. A PIN is only a sign-in credential — it never authorizes approvals, voids or owner actions.
 
+`GET /api/v1/owner/summary` powers the owner landing page. For a new owner it returns stable zeros (`stores`, `stock_items`, `brands`, `today_sales`, `today_expenses`) plus the store list and per-store manager counts. The landing page keeps the Add Store button visible at all times; a 403 `STORE_LIMIT_REACHED` response opens the upgrade dialog with the exact message `upgrade your plan for get extra store`, the configured contact number, and a close button.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -84,7 +86,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 7. Platform provisioning command | complete | `owner:provision` with normalized/reserved subdomain check, temp password, `PlatformConfig` key/value store. |
 | 8. Store creation with plan limit | complete | Locked transactional creation, idempotent slug, exact 403 upgrade payload with contact number. |
 | 9. Shop Manager, PIN and switching | complete | Owner-only manager endpoints, hashed PIN, till sessions with audited attribution and keep-cart setting. |
-| 10. Owner landing page | pending | |
+| 10. Owner landing page | complete | Zero-safe owner summary API, landing UI with always-visible Add Store, upgrade modal with exact contract. |
 | 11. Categories and brands | pending | |
 | 12. Products, variants, barcodes | pending | |
 | 13. Contacts | pending | |

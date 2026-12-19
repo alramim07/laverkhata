@@ -1,0 +1,56 @@
+export type OwnerSummary = {
+  stores: number
+  stock_items: number
+  brands: number
+  today_sales: string
+  today_expenses: string
+  store_limit: number
+  store_count: number
+  store_list: Array<{
+    id: string
+    name: string
+    slug: string
+    status: string
+    manager_count: number
+  }>
+}
+
+export type ApiError = {
+  code?: string
+  message?: string
+  contact_number?: string | null
+  count?: number
+  limit?: number
+}
+
+const TOKEN_KEY = 'laverkhata.token'
+
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY)
+}
+
+export function setToken(token: string): void {
+  localStorage.setItem(TOKEN_KEY, token)
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers)
+  headers.set('Accept', 'application/json')
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
+  const token = getToken()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+
+  const response = await fetch(path, { ...init, headers })
+  const data = (await response.json().catch(() => ({}))) as T & ApiError
+
+  if (!response.ok) {
+    const error = new Error(data.message || 'Request failed') as Error & { status: number; data: ApiError }
+    error.status = response.status
+    error.data = data
+    throw error
+  }
+
+  return data
+}
