@@ -48,6 +48,8 @@ Reports: `GET /api/v1/reports/profit` (owner-only), `GET /api/v1/reports/sales` 
 
 Store dashboard: `GET /api/v1/store/dashboard?store_id=` returns today/month/year sales, low-stock top 10, pending approvals, and four charts (daily sales 30d, monthly sales 12m, payment methods, top categories). Manager payload excludes `net_profit`, `cost_of_goods_sold`, `gross_margin`.
 
+Settings: `GET /api/v1/settings` and `POST /api/v1/settings` (owner-only) manage VAT rate, discount cap, warranty defaults, invoice prefix, and cart persistence. Audit viewer: `GET /api/v1/audit` (owner-only) returns paginated immutable audit log.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -135,7 +137,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 24. Expenses, payments, cash | complete | Owner-approved expenses; cash reconciliation with expected formula. |
 | 25. Reports and exports | complete | Owner-scoped reports; capped pagination; CSV formula injection safe. |
 | 26. Store dashboard | complete | Role-safe dashboard with 4 charts; manager sees no profit/cost. |
-| 27. Settings and audit viewer | pending | |
+| 27. Settings and audit viewer | complete | Owner-only settings with audit trail; immutable audit viewer. |
 | 28. Notifications and alerts | pending | |
 | 29. Upload quarantine and integrity | pending | |
 | 30. Rate limits, headers, SQLi guard | pending | |

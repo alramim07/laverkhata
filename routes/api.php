@@ -18,6 +18,8 @@ use App\Http\Controllers\Api\WarrantyController;
 use App\Http\Controllers\Api\FinanceController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\StoreDashboardController;
+use App\Http\Controllers\Api\SettingController;
+use App\Http\Controllers\Api\AuditController;
 use App\Http\Controllers\Api\PurchaseController;
 use App\Http\Controllers\Api\StockAdjustmentController;
 use App\Http\Controllers\Api\StockHistoryController;
@@ -148,5 +150,13 @@ Route::prefix('v1')->group(function (): void {
 
         Route::get('store/dashboard', [StoreDashboardController::class, 'index'])
             ->middleware('must.change.credentials');
+
+        Route::get('settings', [SettingController::class, 'show'])
+            ->middleware('must.change.credentials');
+        Route::post('settings', [SettingController::class, 'update'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+
+        Route::get('audit', [AuditController::class, 'index'])
+            ->middleware(['owner.only', 'must.change.credentials']);
     });
 });
