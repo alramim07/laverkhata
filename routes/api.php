@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\BrandController;
 use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\ManagerController;
 use App\Http\Controllers\Api\OwnerDashboardController;
+use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\StoreController;
 use App\Http\Controllers\Api\TillSwitchController;
 use Illuminate\Support\Facades\Route;
@@ -15,22 +16,22 @@ Route::prefix('v1')->group(function (): void {
     Route::post('auth/login', [AuthController::class, 'login']);
 
     Route::middleware('auth:sanctum')->group(function (): void {
-        Route::post('auth/credentials', [AuthController::class, 'credentials']);
-        Route::post('auth/logout', [AuthController::class, 'logout']);
+        Route::post('auth/credentials', [AuthController::class, 'credentials'])->middleware('owner.only');
+        Route::post('auth/logout', [AuthController::class, 'logout'])->middleware('owner.only');
 
-        Route::middleware('must.change.credentials')->get('me', [AuthController::class, 'me']);
+        Route::middleware(['owner.only', 'must.change.credentials'])->get('me', [AuthController::class, 'me']);
         Route::get('owner/summary', [OwnerDashboardController::class, 'summary'])
-            ->middleware('must.change.credentials');
+            ->middleware(['owner.only', 'must.change.credentials']);
 
         Route::post('stores', [StoreController::class, 'store'])
-            ->middleware('must.change.credentials');
+            ->middleware(['owner.only', 'must.change.credentials']);
 
         Route::post('managers', [ManagerController::class, 'store'])
-            ->middleware('must.change.credentials');
+            ->middleware(['owner.only', 'must.change.credentials']);
         Route::delete('managers/{manager}', [ManagerController::class, 'destroy'])
-            ->middleware('must.change.credentials');
+            ->middleware(['owner.only', 'must.change.credentials']);
         Route::post('till/switch', [TillSwitchController::class, 'switch'])
-            ->middleware('must.change.credentials');
+            ->middleware(['owner.only', 'must.change.credentials']);
 
         Route::get('categories', [CategoryController::class, 'index'])
             ->middleware('must.change.credentials');
@@ -44,6 +45,13 @@ Route::prefix('v1')->group(function (): void {
         Route::post('brands', [BrandController::class, 'store'])
             ->middleware('must.change.credentials');
         Route::delete('brands/{brand}', [BrandController::class, 'destroy'])
+            ->middleware('must.change.credentials');
+
+        Route::get('products', [ProductController::class, 'index'])
+            ->middleware('must.change.credentials');
+        Route::post('products', [ProductController::class, 'store'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::get('products/resolve-barcode', [ProductController::class, 'resolveBarcode'])
             ->middleware('must.change.credentials');
     });
 });

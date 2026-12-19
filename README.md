@@ -18,6 +18,8 @@ Shop Managers are created only by the owner via `POST /api/v1/managers` and remo
 
 Categories and brands are tenant-scoped catalog records (`/api/v1/categories`, `/api/v1/brands`). Only the owning store owner can create or archive them; managers and other owners are denied. Records referenced by products cannot be archived (the API returns a conflict code). Brand listings include product count, total quantity (zero until stock ledger lands), and category count for the current store.
 
+Products support store-scoped categories/brands, optional variants (SKU/IMEI/serial) and barcodes. `POST /api/v1/products` is owner-only and records an audit event; duplicate IMEI/serial values are rejected per store. The same raw barcode may exist across different brands/products, but `GET /api/v1/products/resolve-barcode` returns all candidates and `requires_choice=true` when more than one product matches. Product list responses hide `purchase_price` from managers while owners can see it.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -90,7 +92,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 9. Shop Manager, PIN and switching | complete | Owner-only manager endpoints, hashed PIN, till sessions with audited attribution and keep-cart setting. |
 | 10. Owner landing page | complete | Zero-safe owner summary API, landing UI with always-visible Add Store, upgrade modal with exact contract. |
 | 11. Categories and brands | complete | Tenant-scoped category/brand APIs with owner-only archive and product-reference guard. |
-| 12. Products, variants, barcodes | pending | |
+| 12. Products, variants, barcodes | complete | Store-scoped products/variants/barcodes; IMEI/serial uniqueness; barcode collision selector; manager-hidden purchase cost. |
 | 13. Contacts | pending | |
 | 14. Product import/export | pending | |
 | 15. Device compatibility | pending | |

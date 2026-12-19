@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware;
 
-use App\Models\Owner;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -15,7 +14,7 @@ final class EnsureCredentialsChanged
     {
         $user = $request->user();
 
-        if ($user instanceof Owner && $user->must_change_password) {
+        if ($user !== null && (bool) ($user->must_change_password ?? false)) {
             return response()->json([
                 'code' => 'MUST_CHANGE_PASSWORD',
                 'message' => 'Change your temporary credentials before continuing.',

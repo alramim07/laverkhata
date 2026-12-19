@@ -16,6 +16,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->alias([
             'must.change.credentials' => \App\Http\Middleware\EnsureCredentialsChanged::class,
+            'owner.only' => \App\Http\Middleware\EnsureOwner::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
