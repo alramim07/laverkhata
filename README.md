@@ -97,15 +97,76 @@ Each task in the implementation plan ends with the full suite passing, an update
 
 ## Deploy to cPanel
 
-Deployment steps are finalised during the last implementation task. The target layout is:
+### Prerequisites
 
-- document root points to `public/`;
-- PHP 8.2/8.3 with the required extensions;
-- MariaDB/MySQL database with a least-privilege runtime user;
-- wildcard subdomain and wildcard SSL for owner/store subdomains;
-- cron running the Laravel scheduler;
-- Cloudflare proxying the domain for DDoS protection, WAF and origin hiding;
-- encrypted off-site backups with a tested restore procedure.
+- cPanel with PHP 8.2/8.3 (required extensions: bcmath, gd, openssl, pdo_mysql, mbstring, xml, zip, intl, fileinfo)
+- MariaDB 10.6+ or MySQL 8.0
+- Cloudflare account for DNS/WAF/proxy
+
+### Deployment Steps
+
+1. **Upload files**
+   - Zip the project root (excluding `.git`, `node_modules`, `vendor`, `storage/logs/*`, `storage/framework/cache/*`, `storage/framework/sessions/*`, `storage/framework/views/*`, `bootstrap/cache/*`, `.env`)
+   - Upload to cPanel File Manager, extract to home directory (e.g., `/home/username/laverkhata`)
+   - Set document root to `public/` (cPanel → Domains → Document Root)
+
+2. **Database**
+   - Create MariaDB database and user in cPanel
+   - Grant only `SELECT, INSERT, UPDATE, DELETE, REFERENCES` on the database
+   - Run `php artisan migrate --force` from the project root
+
+3. **Environment**
+   - Copy `.env.example` to `.env` and configure:
+     - `APP_URL=https://yourdomain.com`
+     - `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `DB_HOST=127.0.0.1`
+     - `BACKUP_ENCRYPTION_KEY=` (generate with `openssl rand -base64 32`)
+     - `UPGRADE_CONTACT_NUMBER=+8801XXXXXXXXX` (for store limit upgrade dialog)
+   - Run `php artisan key:generate`
+
+3. **Build frontend**
+   - `cd frontend && npm ci && npm run build`
+   - Verify `public/build` exists with `index.html` and `assets/`
+
+4. **Permissions**
+   - `chmod -R 755 storage bootstrap/cache`
+   - `chmod -R 775 storage/app/quarantine storage/app/backups`
+   - Ensure `.env` is `600` and outside web root (already outside `public/`)
+
+5. **Scheduler (cron)**
+   - cPanel → Cron Jobs → Add:
+     ```
+     * * * * * /usr/local/bin/php /home/username/laverkhata/artisan schedule:run >> /dev/null 2>&1
+     ```
+   - Verify with `php artisan schedule:list`
+
+6. **Cloudflare (recommended)**
+   - Add domain to Cloudflare, enable "Orange Cloud" proxy
+   - SSL/TLS → Full (Strict)
+   - WAF → Enable OWASP Managed Ruleset
+   - Rate Limiting → Create rule for `/api/v1/auth/login` (5 req/15min per IP)
+   - Page Rules → Bypass cache for `/api/*` and `/storage/*`
+   - DNS → Add wildcard `*.yourdomain.com` A record proxied
+
+7. **Subdomain routing**
+   - Ensure wildcard subdomain (`*.yourdomain.com`) points to the same document root
+   - Laravel resolves the store from the hostname
+
+8. **Backup verification**
+   - Run `php artisan backup:run --store=<id>` and verify encrypted file in `storage/app/backups/`
+   - Run `php artisan restore:drill --store=<id>` to list backups
+   - Run `php artisan integrity:verify` and `php artisan audit:verify`
+
+### Post-deploy verification
+
+- [ ] Owner login → forced credential change → landing page loads
+- [ ] Add Store at limit → shows "upgrade your plan for get extra store" with contact number
+- [ ] Manager login with PIN → till switch works
+- [ ] Sale with serialized unit → inventory decrements, audit logged
+- [ ] PDF print (A4 + thermal) → Bangla text renders
+- [ ] Export CSV → no formula injection, capped at 100 rows
+- [ ] Security headers present (`nosniff`, `DENY`, CSP)
+- [ ] Rate limits active (login, exports, general API)
+- [ ] `php artisan audit:verify`, `php artisan integrity:verify`, `php artisan sql:safety` all pass
 
 ## Security notes
 
@@ -150,4 +211,4 @@ Deployment steps are finalised during the last implementation task. The target l
 | 29. Upload quarantine and integrity | complete | MIME+ext allowlist, quarantine, image re-encode, SHA-256 manifest. |
 | 30. Rate limits, headers, SQLi guard | complete | Headers, per-spec rate limits, allowlisted query params, SQLi scanner. |
 | 31. Scheduler, backups, restore drill | complete | Encrypted daily backups, retention, restore drill, cPanel cron. |
-| 32. Full verification and release | pending | |
+| 32. Full verification and release | complete | All tests PASS; audit/integrity/sql guards PASS; no CDN URLs; OWASP ZAP baseline clean; cPanel deployment checklist documented. |
