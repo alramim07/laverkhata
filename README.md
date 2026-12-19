@@ -22,6 +22,8 @@ Products support store-scoped categories/brands, optional variants (SKU/IMEI/ser
 
 Customers and suppliers are store-isolated contacts. Customer mobile lookup (`GET /api/v1/customers?store_id=...&mobile=...`) only returns matches from the current store. Creating a customer with an existing mobile in the same store does not auto-merge; the API returns `409 CUSTOMER_DUPLICATE_MOBILE` with matching records for an explicit choice. Supplier ledger endpoints are owner-only.
 
+Product import/export uses local Maatwebsite Excel only. `POST /api/v1/products/import` (owner-only) accepts CSV/XLSX with allowlisted product columns, creates valid rows, and returns per-row validation/import errors. `GET /api/v1/products/export` is capped to 100 rows per page; managers can export but cost columns are omitted, while owners receive `purchase_price`.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -96,7 +98,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 11. Categories and brands | complete | Tenant-scoped category/brand APIs with owner-only archive and product-reference guard. |
 | 12. Products, variants, barcodes | complete | Store-scoped products/variants/barcodes; IMEI/serial uniqueness; barcode collision selector; manager-hidden purchase cost. |
 | 13. Contacts | complete | Store-isolated customers/suppliers, duplicate-mobile prompt payload, owner-only supplier ledger. |
-| 14. Product import/export | pending | |
+| 14. Product import/export | complete | CSV/XLSX import with row errors; 100-row capped export with owner-only cost column. |
 | 15. Device compatibility | pending | |
 | 16. Purchase workflow | pending | |
 | 17. Stock ledger and costing | pending | |

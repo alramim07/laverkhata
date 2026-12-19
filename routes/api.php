@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\ContactController;
 use App\Http\Controllers\Api\ManagerController;
 use App\Http\Controllers\Api\OwnerDashboardController;
 use App\Http\Controllers\Api\ProductController;
+use App\Http\Controllers\Api\ProductImportController;
 use App\Http\Controllers\Api\StoreController;
 use App\Http\Controllers\Api\TillSwitchController;
 use Illuminate\Support\Facades\Route;
@@ -53,6 +54,10 @@ Route::prefix('v1')->group(function (): void {
         Route::post('products', [ProductController::class, 'store'])
             ->middleware(['owner.only', 'must.change.credentials']);
         Route::get('products/resolve-barcode', [ProductController::class, 'resolveBarcode'])
+            ->middleware('must.change.credentials');
+        Route::post('products/import', [ProductImportController::class, 'import'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::get('products/export', [ProductImportController::class, 'export'])
             ->middleware('must.change.credentials');
 
         Route::get('customers', [ContactController::class, 'customers'])
