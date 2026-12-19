@@ -56,6 +56,8 @@ Uploads: `POST /api/v1/uploads` accepts images/PDFs (≤10MB), validates MIME+ex
 
 Security: Security headers middleware (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, CSP `default-src 'none'`). Rate limiting per spec §13.7 via Laravel RateLimiter (login 5/15min per IP+email, general API 300/min user, exports 3/hr owner, etc.). SQL injection guard: `SqlSafety` allowlist for sort/filter; `php artisan sql:safety` scans for `DB::raw`, `whereRaw`, etc.
 
+Backups: `php artisan backup:run --store=<id>` creates AES-256-CBC encrypted DB+files backup in `storage/app/backups/` (non-web-accessible), with manifest, audit log, and owner notification. Retention: 30 daily + 12 monthly (1st of month). `php artisan restore:drill --store=<id>` lists available backups. Scheduled via `routes/console.php` (daily 02:00) — on cPanel, add to cron: `0 2 * * * /usr/bin/php /home/user/laverkhata/artisan schedule:run >> /dev/null 2>&1`.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -147,5 +149,5 @@ Deployment steps are finalised during the last implementation task. The target l
 | 28. Notifications and alerts | complete | Cash difference, below-cost, stock alerts; owner-only in-app. |
 | 29. Upload quarantine and integrity | complete | MIME+ext allowlist, quarantine, image re-encode, SHA-256 manifest. |
 | 30. Rate limits, headers, SQLi guard | complete | Headers, per-spec rate limits, allowlisted query params, SQLi scanner. |
-| 31. Scheduler, backups, restore drill | pending | |
+| 31. Scheduler, backups, restore drill | complete | Encrypted daily backups, retention, restore drill, cPanel cron. |
 | 32. Full verification and release | pending | |
