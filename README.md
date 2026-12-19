@@ -44,6 +44,8 @@ Warranties are created at sale time for serialized units, copying the product's 
 
 Expenses are submitted by managers, approved/rejected by owners (self-approval rejected). Payment accounts track opening balances. Cash register sessions compute expected cash as: `opening_cash + cash_sales + collections − refunds − approved_expenses − supplier_payments ± transfers`; closing compares actual vs expected and audits the difference. Closed sessions are immutable.
 
+Reports: `GET /api/v1/reports/profit` (owner-only), `GET /api/v1/reports/sales` (manager+owner), `GET /api/v1/reports/export?type=sales` (owner-only CSV). All paginated endpoints capped at 100 rows/page. CSV exports neutralize formula injection (`=`, `+`, `-`, `@` prefixes).
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -129,7 +131,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 22. Sales returns | complete | Owner-approved returns with classification and no hard deletes. |
 | 23. Warranties | complete | Immutable sale-line warranty dates; manager claim recording. |
 | 24. Expenses, payments, cash | complete | Owner-approved expenses; cash reconciliation with expected formula. |
-| 25. Reports and exports | pending | |
+| 25. Reports and exports | complete | Owner-scoped reports; capped pagination; CSV formula injection safe. |
 | 26. Store dashboard | pending | |
 | 27. Settings and audit viewer | pending | |
 | 28. Notifications and alerts | pending | |

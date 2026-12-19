@@ -16,6 +16,7 @@ use App\Http\Controllers\Api\ProductImportController;
 use App\Http\Controllers\Api\SaleReturnController;
 use App\Http\Controllers\Api\WarrantyController;
 use App\Http\Controllers\Api\FinanceController;
+use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\PurchaseController;
 use App\Http\Controllers\Api\StockAdjustmentController;
 use App\Http\Controllers\Api\StockHistoryController;
@@ -135,6 +136,13 @@ Route::prefix('v1')->group(function (): void {
         Route::post('cash-sessions', [FinanceController::class, 'openCashSession'])
             ->middleware('must.change.credentials');
         Route::post('cash-sessions/{session}/close', [FinanceController::class, 'closeCashSession'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+
+        Route::get('reports/profit', [ReportController::class, 'profit'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::get('reports/sales', [ReportController::class, 'sales'])
+            ->middleware('must.change.credentials');
+        Route::get('reports/export', [ReportController::class, 'export'])
             ->middleware(['owner.only', 'must.change.credentials']);
     });
 });
