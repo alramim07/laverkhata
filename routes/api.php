@@ -41,10 +41,10 @@ Route::prefix('v1')->group(function (): void {
             ->middleware(['owner.only', 'must.change.credentials']);
 
         Route::post('stores', [StoreController::class, 'store'])
-            ->middleware(['owner.only', 'must.change.credentials']);
+            ->middleware(['owner.only', 'must.change.credentials', 'rate.limit:store_create']);
 
         Route::post('managers', [ManagerController::class, 'store'])
-            ->middleware(['owner.only', 'must.change.credentials']);
+            ->middleware(['owner.only', 'must.change.credentials', 'rate.limit:manager_create']);
         Route::delete('managers/{manager}', [ManagerController::class, 'destroy'])
             ->middleware(['owner.only', 'must.change.credentials']);
         Route::post('till/switch', [TillSwitchController::class, 'switch'])
@@ -69,11 +69,11 @@ Route::prefix('v1')->group(function (): void {
         Route::post('products', [ProductController::class, 'store'])
             ->middleware(['owner.only', 'must.change.credentials']);
         Route::get('products/resolve-barcode', [ProductController::class, 'resolveBarcode'])
-            ->middleware('must.change.credentials');
+            ->middleware(['must.change.credentials', 'rate.limit:barcode_lookup']);
         Route::post('products/import', [ProductImportController::class, 'import'])
             ->middleware(['owner.only', 'must.change.credentials']);
         Route::get('products/export', [ProductImportController::class, 'export'])
-            ->middleware('must.change.credentials');
+            ->middleware(['must.change.credentials', 'rate.limit:export']);
 
         Route::get('customers', [ContactController::class, 'customers'])
             ->middleware('must.change.credentials');
@@ -148,7 +148,7 @@ Route::prefix('v1')->group(function (): void {
         Route::get('reports/sales', [ReportController::class, 'sales'])
             ->middleware('must.change.credentials');
         Route::get('reports/export', [ReportController::class, 'export'])
-            ->middleware(['owner.only', 'must.change.credentials']);
+            ->middleware(['owner.only', 'must.change.credentials', 'rate.limit:export']);
 
         Route::get('store/dashboard', [StoreDashboardController::class, 'index'])
             ->middleware('must.change.credentials');

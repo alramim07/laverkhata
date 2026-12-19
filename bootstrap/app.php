@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 use App\Exceptions\StoreLimitReachedException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -17,10 +19,22 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'must.change.credentials' => \App\Http\Middleware\EnsureCredentialsChanged::class,
             'owner.only' => \App\Http\Middleware\EnsureOwner::class,
+            'security.headers' => \App\Http\Middleware\SecurityHeaders::class,
+            'rate.limit' => \App\Http\Middleware\RateLimitMiddleware::class,
+        ]);
+        $middleware->web(append: [
+            \App\Http\Middleware\SecurityHeaders::class,
+        ]);
+        $middleware->api(prepend: [
+            \App\Http\Middleware\SecurityHeaders::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
         $exceptions->render(static function (StoreLimitReachedException $exception) {
             return response()->json($exception->payload(), 403);
         });
-    })->create();
+    })
+    ->withProviders([
+        \App\Providers\RateLimiterServiceProvider::class,
+    ])
+    ->create();

@@ -54,6 +54,8 @@ Notifications: `GET /api/v1/notifications` lists owner alerts (cash difference >
 
 Uploads: `POST /api/v1/uploads` accepts images/PDFs (≤10MB), validates MIME+extension, rejects double extensions (`.php.jpg`), stores in `storage/app/quarantine` with randomized names, re-encodes images (GD), and audits. Integrity: `php artisan integrity:verify` checks SHA-256 manifest of `app/`, `config/`, `routes/`, migrations, tests, built assets against `storage/app/integrity.manifest.json`.
 
+Security: Security headers middleware (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, CSP `default-src 'none'`). Rate limiting per spec §13.7 via Laravel RateLimiter (login 5/15min per IP+email, general API 300/min user, exports 3/hr owner, etc.). SQL injection guard: `SqlSafety` allowlist for sort/filter; `php artisan sql:safety` scans for `DB::raw`, `whereRaw`, etc.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -144,6 +146,6 @@ Deployment steps are finalised during the last implementation task. The target l
 | 27. Settings and audit viewer | complete | Owner-only settings with audit trail; immutable audit viewer. |
 | 28. Notifications and alerts | complete | Cash difference, below-cost, stock alerts; owner-only in-app. |
 | 29. Upload quarantine and integrity | complete | MIME+ext allowlist, quarantine, image re-encode, SHA-256 manifest. |
-| 30. Rate limits, headers, SQLi guard | pending | |
+| 30. Rate limits, headers, SQLi guard | complete | Headers, per-spec rate limits, allowlisted query params, SQLi scanner. |
 | 31. Scheduler, backups, restore drill | pending | |
 | 32. Full verification and release | pending | |
