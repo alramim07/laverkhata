@@ -26,6 +26,8 @@ Product import/export uses local Maatwebsite Excel only. `POST /api/v1/products/
 
 Device compatibility links products (optionally variants) to store-scoped device models with notes (`/api/v1/compatibilities`). Queries can list accessories for a device model or compatible models for a product, and records are isolated by store.
 
+Purchases use an explicit state machine (`draft -> pending_approval -> approved_awaiting_receipt -> partially_received/received_awaiting_final_confirmation -> finalized`; rejects/cancels guarded). Managers can submit/receive for their store; owner-only approval/rejection/finalization is enforced (owner-only routes use `owner.only`). Illegal transitions return `409 INVALID_PURCHASE_TRANSITION`.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -102,7 +104,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 13. Contacts | complete | Store-isolated customers/suppliers, duplicate-mobile prompt payload, owner-only supplier ledger. |
 | 14. Product import/export | complete | CSV/XLSX import with row errors; 100-row capped export with owner-only cost column. |
 | 15. Device compatibility | complete | Store-scoped device brands/models and product compatibility pivot with audit. |
-| 16. Purchase workflow | pending | |
+| 16. Purchase workflow | complete | State-machine actions/endpoints; owner-only approve/reject/finalize; invalid transitions return 409. |
 | 17. Stock ledger and costing | pending | |
 | 18. Adjustments, returns, history | pending | |
 | 19. Pricing, VAT, discounts | pending | |

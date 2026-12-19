@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\ManagerController;
 use App\Http\Controllers\Api\OwnerDashboardController;
 use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\ProductImportController;
+use App\Http\Controllers\Api\PurchaseController;
 use App\Http\Controllers\Api\StoreController;
 use App\Http\Controllers\Api\TillSwitchController;
 use Illuminate\Support\Facades\Route;
@@ -73,6 +74,19 @@ Route::prefix('v1')->group(function (): void {
         Route::get('compatibilities', [CompatibilityController::class, 'index'])
             ->middleware('must.change.credentials');
         Route::post('compatibilities', [CompatibilityController::class, 'store'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+
+        Route::post('purchases', [PurchaseController::class, 'store'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::post('purchases/{purchase}/submit', [PurchaseController::class, 'submit'])
+            ->middleware('must.change.credentials');
+        Route::post('purchases/{purchase}/approve', [PurchaseController::class, 'approve'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::post('purchases/{purchase}/reject', [PurchaseController::class, 'reject'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::post('purchases/{purchase}/receive', [PurchaseController::class, 'receive'])
+            ->middleware('must.change.credentials');
+        Route::post('purchases/{purchase}/finalize', [PurchaseController::class, 'finalize'])
             ->middleware(['owner.only', 'must.change.credentials']);
     });
 });
