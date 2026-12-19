@@ -50,6 +50,8 @@ Store dashboard: `GET /api/v1/store/dashboard?store_id=` returns today/month/yea
 
 Settings: `GET /api/v1/settings` and `POST /api/v1/settings` (owner-only) manage VAT rate, discount cap, warranty defaults, invoice prefix, and cart persistence. Audit viewer: `GET /api/v1/audit` (owner-only) returns paginated immutable audit log.
 
+Notifications: `GET /api/v1/notifications` lists owner alerts (cash difference >100 BDT, below-cost sales, stock adjustments, etc.). Alerts are created by actions and audited. Tenant-scoped.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -138,7 +140,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 25. Reports and exports | complete | Owner-scoped reports; capped pagination; CSV formula injection safe. |
 | 26. Store dashboard | complete | Role-safe dashboard with 4 charts; manager sees no profit/cost. |
 | 27. Settings and audit viewer | complete | Owner-only settings with audit trail; immutable audit viewer. |
-| 28. Notifications and alerts | pending | |
+| 28. Notifications and alerts | complete | Cash difference, below-cost, stock alerts; owner-only in-app. |
 | 29. Upload quarantine and integrity | pending | |
 | 30. Rate limits, headers, SQLi guard | pending | |
 | 31. Scheduler, backups, restore drill | pending | |

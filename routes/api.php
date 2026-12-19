@@ -20,6 +20,7 @@ use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\StoreDashboardController;
 use App\Http\Controllers\Api\SettingController;
 use App\Http\Controllers\Api\AuditController;
+use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\PurchaseController;
 use App\Http\Controllers\Api\StockAdjustmentController;
 use App\Http\Controllers\Api\StockHistoryController;
@@ -157,6 +158,11 @@ Route::prefix('v1')->group(function (): void {
             ->middleware(['owner.only', 'must.change.credentials']);
 
         Route::get('audit', [AuditController::class, 'index'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+
+        Route::get('notifications', [NotificationController::class, 'index'])
+            ->middleware('must.change.credentials');
+        Route::post('notifications/{notification}/read', [NotificationController::class, 'markAsRead'])
             ->middleware(['owner.only', 'must.change.credentials']);
     });
 });

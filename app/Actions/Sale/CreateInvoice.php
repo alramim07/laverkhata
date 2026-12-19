@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Actions\Sale;
 
+use App\Actions\Notify\AlertOwner;
 use App\Actions\Stock\PostMovement;
 use App\Contracts\AuditLogger;
 use App\Domain\Pricing\Money;
 use App\Domain\Pricing\VatMode;
 use App\Models\Customer;
+use App\Models\Owner;
 use App\Models\Product;
 use App\Models\SaleInvoice;
 use App\Models\SaleItem;
@@ -31,6 +33,7 @@ final class CreateInvoice
         private readonly DiscountPolicy $discounts,
         private readonly PostMovement $postMovement,
         private readonly AuditLogger $audit,
+        private readonly AlertOwner $alertOwner,
     ) {
     }
 
@@ -233,6 +236,29 @@ final class CreateInvoice
                 'vat_amount' => $vatAmount,
                 'total_amount' => $total,
             ]);
+
+            // Alert owner if any line was below cost and requires owner approval
+            foreach ($prepared as $line) {
+                $quote = $this->pricing->quote(
+                    $line['product'],
+                    $line['quantity'],
+                    (string) $line['product']->sale_price,
+                    null,
+                    $mode,
+                    $vatRate,
+                    $line['unit_cost'],
+                    ['actor_role' => $role, 'allow_below_cost' => $allowBelowCost],
+                );
+                if (($quote['below_cost'] ?? false) && ($quote['requires_owner_approval'] ?? false)) {
+                    $this->alertOwner->execute(
+                        $owner,
+                        $store,
+                        'below_cost_sale',
+                        "Below-cost sale on invoice {$invoiceNumber}: {$line['product']->name} sold at net price below purchase cost (requires owner approval).",
+                        ['invoice_id' => $invoice->id, 'product_id' => $line['product']->id, 'quantity' => $line['quantity']]
+                    );
+                }
+            }
 
             return $invoice;
         });

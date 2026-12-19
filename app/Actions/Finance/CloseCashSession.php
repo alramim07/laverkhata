@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions\Finance;
 
+use App\Actions\Notify\AlertOwner;
 use App\Contracts\AuditLogger;
 use App\Domain\Pricing\Money;
 use App\Models\CashRegisterSession;
@@ -19,8 +20,10 @@ use InvalidArgumentException;
 
 final class CloseCashSession
 {
-    public function __construct(private readonly AuditLogger $audit)
-    {
+    public function __construct(
+        private readonly AuditLogger $audit,
+        private readonly AlertOwner $alertOwner,
+    ) {
     }
 
     public function execute(CashRegisterSession $session, string $actualCash, ?string $explanation = null): CashRegisterSession
@@ -75,6 +78,18 @@ final class CloseCashSession
                 'actual_cash' => $actual,
                 'difference' => $difference,
             ]);
+
+            // Alert owner if cash difference exceeds threshold (100 BDT)
+            $threshold = '100.00';
+            if (Money::cmp(Money::dec(ltrim($difference, '-')), $threshold) > 0) {
+                $this->alertOwner->execute(
+                    $owner,
+                    $store,
+                    'cash_difference_alert',
+                    "Cash session closed with difference of {$difference} BDT (expected: {$expected}, actual: {$actual}). Explanation: {$explanation}",
+                    ['session_id' => $session->id, 'difference' => $difference, 'expected' => $expected, 'actual' => $actual]
+                );
+            }
 
             return $session;
         });

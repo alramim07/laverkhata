@@ -47,7 +47,10 @@ final class InvoiceController extends Controller
                 $validated['payments'],
                 isset($validated['discount']) ? (string) $validated['discount'] : null,
                 VatMode::from($validated['vat_mode'] ?? 'exclusive'),
-                ['actor_role' => $request->user() instanceof Owner ? 'owner' : 'manager'],
+                [
+                    'actor_role' => $request->user() instanceof Owner ? 'owner' : 'manager',
+                    'allow_below_cost' => !($request->user() instanceof Owner), // managers can trigger owner approval
+                ],
             );
         } catch (InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
