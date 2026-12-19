@@ -30,6 +30,8 @@ Purchases use an explicit state machine (`draft -> pending_approval -> approved_
 
 Stock uses an append-only `stock_ledgers` table plus `stock_balances` projections and `serialized_units`. `PostMovement` posts signed movements in a transaction with row-locked balance updates; negative stock is rejected. Weighted average cost is computed with DECIMAL strings (`WeightedAverageCost`, bc math). `php artisan stock:reconcile` recomputes balances from ledger totals and reports mismatches.
 
+Stock adjustments require a reason; managers can request adjustments but only owners can approve (`/api/v1/stock-adjustments/{id}/approve`). Approved adjustments post ledger movements (no ledger deletion). Purchase returns post reversal `return_out` movements with audit. `GET /api/v1/stock-history` lists in/out movements with source links.
+
 ## Local setup
 
 Requirements (verified on the development machine):

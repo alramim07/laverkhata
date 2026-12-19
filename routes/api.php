@@ -12,6 +12,8 @@ use App\Http\Controllers\Api\OwnerDashboardController;
 use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\ProductImportController;
 use App\Http\Controllers\Api\PurchaseController;
+use App\Http\Controllers\Api\StockAdjustmentController;
+use App\Http\Controllers\Api\StockHistoryController;
 use App\Http\Controllers\Api\StoreController;
 use App\Http\Controllers\Api\TillSwitchController;
 use Illuminate\Support\Facades\Route;
@@ -88,5 +90,12 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('must.change.credentials');
         Route::post('purchases/{purchase}/finalize', [PurchaseController::class, 'finalize'])
             ->middleware(['owner.only', 'must.change.credentials']);
+
+        Route::post('stock-adjustments', [StockAdjustmentController::class, 'store'])
+            ->middleware('must.change.credentials');
+        Route::post('stock-adjustments/{stockAdjustment}/approve', [StockAdjustmentController::class, 'approve'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::get('stock-history', [StockHistoryController::class, 'index'])
+            ->middleware('must.change.credentials');
     });
 });
