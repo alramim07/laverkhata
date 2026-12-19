@@ -20,6 +20,8 @@ Categories and brands are tenant-scoped catalog records (`/api/v1/categories`, `
 
 Products support store-scoped categories/brands, optional variants (SKU/IMEI/serial) and barcodes. `POST /api/v1/products` is owner-only and records an audit event; duplicate IMEI/serial values are rejected per store. The same raw barcode may exist across different brands/products, but `GET /api/v1/products/resolve-barcode` returns all candidates and `requires_choice=true` when more than one product matches. Product list responses hide `purchase_price` from managers while owners can see it.
 
+Customers and suppliers are store-isolated contacts. Customer mobile lookup (`GET /api/v1/customers?store_id=...&mobile=...`) only returns matches from the current store. Creating a customer with an existing mobile in the same store does not auto-merge; the API returns `409 CUSTOMER_DUPLICATE_MOBILE` with matching records for an explicit choice. Supplier ledger endpoints are owner-only.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -93,7 +95,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 10. Owner landing page | complete | Zero-safe owner summary API, landing UI with always-visible Add Store, upgrade modal with exact contract. |
 | 11. Categories and brands | complete | Tenant-scoped category/brand APIs with owner-only archive and product-reference guard. |
 | 12. Products, variants, barcodes | complete | Store-scoped products/variants/barcodes; IMEI/serial uniqueness; barcode collision selector; manager-hidden purchase cost. |
-| 13. Contacts | pending | |
+| 13. Contacts | complete | Store-isolated customers/suppliers, duplicate-mobile prompt payload, owner-only supplier ledger. |
 | 14. Product import/export | pending | |
 | 15. Device compatibility | pending | |
 | 16. Purchase workflow | pending | |

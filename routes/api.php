@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BrandController;
 use App\Http\Controllers\Api\CategoryController;
+use App\Http\Controllers\Api\ContactController;
 use App\Http\Controllers\Api\ManagerController;
 use App\Http\Controllers\Api\OwnerDashboardController;
 use App\Http\Controllers\Api\ProductController;
@@ -53,5 +54,14 @@ Route::prefix('v1')->group(function (): void {
             ->middleware(['owner.only', 'must.change.credentials']);
         Route::get('products/resolve-barcode', [ProductController::class, 'resolveBarcode'])
             ->middleware('must.change.credentials');
+
+        Route::get('customers', [ContactController::class, 'customers'])
+            ->middleware('must.change.credentials');
+        Route::post('customers', [ContactController::class, 'storeCustomer'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::get('suppliers', [ContactController::class, 'suppliers'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::post('suppliers', [ContactController::class, 'storeSupplier'])
+            ->middleware(['owner.only', 'must.change.credentials']);
     });
 });
