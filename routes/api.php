@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BrandController;
 use App\Http\Controllers\Api\CategoryController;
+use App\Http\Controllers\Api\CompatibilityController;
 use App\Http\Controllers\Api\ContactController;
 use App\Http\Controllers\Api\ManagerController;
 use App\Http\Controllers\Api\OwnerDashboardController;
@@ -67,6 +68,11 @@ Route::prefix('v1')->group(function (): void {
         Route::get('suppliers', [ContactController::class, 'suppliers'])
             ->middleware(['owner.only', 'must.change.credentials']);
         Route::post('suppliers', [ContactController::class, 'storeSupplier'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+
+        Route::get('compatibilities', [CompatibilityController::class, 'index'])
+            ->middleware('must.change.credentials');
+        Route::post('compatibilities', [CompatibilityController::class, 'store'])
             ->middleware(['owner.only', 'must.change.credentials']);
     });
 });

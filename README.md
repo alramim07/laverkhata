@@ -24,6 +24,8 @@ Customers and suppliers are store-isolated contacts. Customer mobile lookup (`GE
 
 Product import/export uses local Maatwebsite Excel only. `POST /api/v1/products/import` (owner-only) accepts CSV/XLSX with allowlisted product columns, creates valid rows, and returns per-row validation/import errors. `GET /api/v1/products/export` is capped to 100 rows per page; managers can export but cost columns are omitted, while owners receive `purchase_price`.
 
+Device compatibility links products (optionally variants) to store-scoped device models with notes (`/api/v1/compatibilities`). Queries can list accessories for a device model or compatible models for a product, and records are isolated by store.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -99,7 +101,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 12. Products, variants, barcodes | complete | Store-scoped products/variants/barcodes; IMEI/serial uniqueness; barcode collision selector; manager-hidden purchase cost. |
 | 13. Contacts | complete | Store-isolated customers/suppliers, duplicate-mobile prompt payload, owner-only supplier ledger. |
 | 14. Product import/export | complete | CSV/XLSX import with row errors; 100-row capped export with owner-only cost column. |
-| 15. Device compatibility | pending | |
+| 15. Device compatibility | complete | Store-scoped device brands/models and product compatibility pivot with audit. |
 | 16. Purchase workflow | pending | |
 | 17. Stock ledger and costing | pending | |
 | 18. Adjustments, returns, history | pending | |
