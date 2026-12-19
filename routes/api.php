@@ -17,6 +17,7 @@ use App\Http\Controllers\Api\SaleReturnController;
 use App\Http\Controllers\Api\WarrantyController;
 use App\Http\Controllers\Api\FinanceController;
 use App\Http\Controllers\Api\ReportController;
+use App\Http\Controllers\Api\StoreDashboardController;
 use App\Http\Controllers\Api\PurchaseController;
 use App\Http\Controllers\Api\StockAdjustmentController;
 use App\Http\Controllers\Api\StockHistoryController;
@@ -144,5 +145,8 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('must.change.credentials');
         Route::get('reports/export', [ReportController::class, 'export'])
             ->middleware(['owner.only', 'must.change.credentials']);
+
+        Route::get('store/dashboard', [StoreDashboardController::class, 'index'])
+            ->middleware('must.change.credentials');
     });
 });

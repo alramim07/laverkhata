@@ -65,4 +65,9 @@ class Product extends TenantModel
     {
         return $this->hasMany(ProductBarcode::class);
     }
+
+    public function stockBalance(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(StockBalance::class, 'product_id');
+    }
 }

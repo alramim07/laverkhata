@@ -46,6 +46,8 @@ Expenses are submitted by managers, approved/rejected by owners (self-approval r
 
 Reports: `GET /api/v1/reports/profit` (owner-only), `GET /api/v1/reports/sales` (manager+owner), `GET /api/v1/reports/export?type=sales` (owner-only CSV). All paginated endpoints capped at 100 rows/page. CSV exports neutralize formula injection (`=`, `+`, `-`, `@` prefixes).
 
+Store dashboard: `GET /api/v1/store/dashboard?store_id=` returns today/month/year sales, low-stock top 10, pending approvals, and four charts (daily sales 30d, monthly sales 12m, payment methods, top categories). Manager payload excludes `net_profit`, `cost_of_goods_sold`, `gross_margin`.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -132,7 +134,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 23. Warranties | complete | Immutable sale-line warranty dates; manager claim recording. |
 | 24. Expenses, payments, cash | complete | Owner-approved expenses; cash reconciliation with expected formula. |
 | 25. Reports and exports | complete | Owner-scoped reports; capped pagination; CSV formula injection safe. |
-| 26. Store dashboard | pending | |
+| 26. Store dashboard | complete | Role-safe dashboard with 4 charts; manager sees no profit/cost. |
 | 27. Settings and audit viewer | pending | |
 | 28. Notifications and alerts | pending | |
 | 29. Upload quarantine and integrity | pending | |
