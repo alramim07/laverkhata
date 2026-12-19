@@ -52,6 +52,8 @@ Settings: `GET /api/v1/settings` and `POST /api/v1/settings` (owner-only) manage
 
 Notifications: `GET /api/v1/notifications` lists owner alerts (cash difference >100 BDT, below-cost sales, stock adjustments, etc.). Alerts are created by actions and audited. Tenant-scoped.
 
+Uploads: `POST /api/v1/uploads` accepts images/PDFs (≤10MB), validates MIME+extension, rejects double extensions (`.php.jpg`), stores in `storage/app/quarantine` with randomized names, re-encodes images (GD), and audits. Integrity: `php artisan integrity:verify` checks SHA-256 manifest of `app/`, `config/`, `routes/`, migrations, tests, built assets against `storage/app/integrity.manifest.json`.
+
 ## Local setup
 
 Requirements (verified on the development machine):
@@ -141,7 +143,7 @@ Deployment steps are finalised during the last implementation task. The target l
 | 26. Store dashboard | complete | Role-safe dashboard with 4 charts; manager sees no profit/cost. |
 | 27. Settings and audit viewer | complete | Owner-only settings with audit trail; immutable audit viewer. |
 | 28. Notifications and alerts | complete | Cash difference, below-cost, stock alerts; owner-only in-app. |
-| 29. Upload quarantine and integrity | pending | |
+| 29. Upload quarantine and integrity | complete | MIME+ext allowlist, quarantine, image re-encode, SHA-256 manifest. |
 | 30. Rate limits, headers, SQLi guard | pending | |
 | 31. Scheduler, backups, restore drill | pending | |
 | 32. Full verification and release | pending | |
