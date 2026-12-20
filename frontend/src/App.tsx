@@ -25,16 +25,6 @@ function StoreRoute({ children }: { children: React.ReactNode }) {
   return token ? <StorePOSLayout>{children}</StorePOSLayout> : <Navigate to="/login" replace />
 }
 
-function StoreModuleStub({ title, description }: { title: string; description: string }) {
-  return (
-    <div className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)]">
-      <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">Store POS</p>
-      <h1 className="mt-1 text-2xl font-bold text-ink-dark">{title}</h1>
-      <p className="mt-2 text-sm text-text-muted">{description}</p>
-    </div>
-  )
-}
-
 export default function App() {
   return (
     <BrowserRouter>
