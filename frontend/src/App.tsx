@@ -5,6 +5,7 @@ import OwnerLanding from './pages/OwnerLanding'
 import Products from './pages/Products'
 import Settings from './pages/Settings'
 import StoreDashboard from './pages/StoreDashboard'
+import StoreContacts from './pages/StoreContacts'
 import AppShell from './components/AppShell'
 import StorePOSLayout from './components/StorePOSLayout'
 
@@ -56,7 +57,7 @@ export default function App() {
         } />
         <Route path="/:storeSlug/contacts" element={
           <StoreRoute>
-            <StoreModuleStub title="2. Contacts" description="Manage Suppliers & Customers, purchase history, and exports (CSV/Excel/PDF/Print)." />
+            <StoreContacts />
           </StoreRoute>
         } />
         <Route path="/:storeSlug/products" element={
