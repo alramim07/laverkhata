@@ -23,7 +23,8 @@ function PrivateRoute({ children }: { children: React.ReactNode }) {
 
 function StoreRoute({ children }: { children: React.ReactNode }) {
   const token = localStorage.getItem('laverkhata.token')
-  return token ? <StorePOSLayout>{children}</StorePOSLayout> : <Navigate to="/login" replace />
+  const isManager = localStorage.getItem('laverkhata.role') === 'manager'
+  return token ? <StorePOSLayout>{children}</StorePOSLayout> : <Navigate to={isManager ? '/manager/login' : '/login'} replace />
 }
 
 export default function App() {

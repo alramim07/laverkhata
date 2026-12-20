@@ -14,6 +14,7 @@ interface ContactItem {
 
 export default function StoreContacts() {
   const { storeSlug } = useParams<{ storeSlug: string }>()
+  const isManager = localStorage.getItem('laverkhata.role') === 'manager'
   const [storeId, setStoreId] = useState('')
   const [tab, setTab] = useState<'add' | 'suppliers' | 'customers'>('add')
   const [contactType, setContactType] = useState<'supplier' | 'customer'>('customer')
@@ -44,9 +45,9 @@ export default function StoreContacts() {
         if (!targetId) return
         setStoreId(targetId)
         const [sup, cus, br] = await Promise.all([
-          api<{ data?: ContactItem[] } | ContactItem[]>(`/api/v1/suppliers?store_id=${targetId}`).catch(() => []),
+          isManager ? Promise.resolve([]) : api<{ data?: ContactItem[] } | ContactItem[]>(`/api/v1/suppliers?store_id=${targetId}`).catch(() => []),
           api<{ data?: ContactItem[] } | ContactItem[]>(`/api/v1/customers?store_id=${targetId}`).catch(() => []),
-          api<{ data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>>(`/api/v1/brands?store_id=${targetId}`).catch(() => []),
+          isManager ? Promise.resolve([]) : api<{ data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>>(`/api/v1/brands?store_id=${targetId}`).catch(() => []),
         ])
         setSuppliers(Array.isArray(sup) ? sup : (sup.data ?? []))
         setCustomers(Array.isArray(cus) ? cus : (cus.data ?? []))
@@ -114,7 +115,7 @@ export default function StoreContacts() {
       ) : null}
 
       <div className="flex flex-wrap gap-2">
-        {(['add', 'suppliers', 'customers'] as const).map((t) => (
+        {(['add', ...(isManager ? [] : (['suppliers'] as const)), 'customers'] as const).map((t) => (
           <button
             key={t}
             type="button"
@@ -144,7 +145,7 @@ export default function StoreContacts() {
                 className="w-full rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
               >
                 <option value="customer">Customer</option>
-                <option value="supplier">Supplier</option>
+                {!isManager ? <option value="supplier">Supplier</option> : null}
               </select>
             </div>
             <div>

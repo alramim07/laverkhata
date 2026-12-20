@@ -25,8 +25,12 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
   }, [])
 
   function handleLogout() {
+    const isManager = localStorage.getItem('laverkhata.role') === 'manager'
     localStorage.removeItem('laverkhata.token')
-    navigate('/login', { replace: true })
+    localStorage.removeItem('laverkhata.role')
+    localStorage.removeItem('laverkhata.manager_store_id')
+    localStorage.removeItem('laverkhata.manager_store_slug')
+    navigate(isManager ? '/manager/login' : '/login', { replace: true })
   }
 
   const base = `/${storeSlug || 'store'}`
