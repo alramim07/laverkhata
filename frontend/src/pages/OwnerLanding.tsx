@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api, type ApiError, type OwnerSummary } from '../api/client'
 import UpgradeModal from '../components/UpgradeModal'
 
@@ -20,6 +21,16 @@ export default function OwnerLanding() {
   const [contactNumber, setContactNumber] = useState<string | null>(null)
   const [showUpgrade, setShowUpgrade] = useState(false)
 
+  const [storeTitle, setStoreTitle] = useState<string>(() => {
+    try {
+      const raw = localStorage.getItem('laverkhata.settings')
+      const parsed = raw ? (JSON.parse(raw) as { storeName?: string }) : {}
+      return parsed.storeName?.trim() || 'Laverkhata'
+    } catch {
+      return 'Laverkhata'
+    }
+  })
+
   async function loadSummary() {
     try {
       setLoading(true)
@@ -36,6 +47,17 @@ export default function OwnerLanding() {
 
   useEffect(() => {
     void loadSummary()
+    const syncTitle = () => {
+      try {
+        const raw = localStorage.getItem('laverkhata.settings')
+        const parsed = raw ? (JSON.parse(raw) as { storeName?: string }) : {}
+        setStoreTitle(parsed.storeName?.trim() || 'Laverkhata')
+      } catch {
+        setStoreTitle('Laverkhata')
+      }
+    }
+    window.addEventListener('laverkhata:settings-updated', syncTitle)
+    return () => window.removeEventListener('laverkhata:settings-updated', syncTitle)
   }, [])
 
   async function handleAddStore() {
@@ -60,34 +82,26 @@ export default function OwnerLanding() {
   }
 
   return (
-    <main className="min-h-screen bg-background px-4 py-8">
-      <div className="mx-auto max-w-6xl">
-        <header className="mb-8">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">Owner Dashboard</p>
-              <h1 className="mt-2 text-3xl font-bold text-ink-dark flex items-center gap-2">
-                <svg className="w-10 h-10 text-brand-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                </svg>
-                Laverkhata
-              </h1>
-              <p className="mt-2 text-text-muted max-w-2xl">
-                Your shop, your stock, your sales — in one place.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleAddStore()}
-              className="inline-flex items-center justify-center rounded-xl bg-brand-primary text-white font-semibold px-5 py-3 text-sm shadow-brand hover:bg-brand-deep active:bg-brand-deep/90 transition-all disabled:opacity-50"
-            >
-              <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-              </svg>
-              Add Store
-            </button>
-          </div>
-        </header>
+    <div>
+      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">Owner Dashboard</p>
+          <h1 className="mt-1 text-3xl font-bold text-ink-dark">{storeTitle}</h1>
+          <p className="mt-1 text-text-muted max-w-2xl">
+            Your shop, your stock, your sales — in one place.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void handleAddStore()}
+          className="inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] text-white font-semibold px-5 py-3 text-sm shadow-brand hover:opacity-95 transition-all disabled:opacity-50"
+        >
+          <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+          </svg>
+          Add Store
+        </button>
+      </div>
 
         {error ? (
           <div className="mb-6 rounded-xl border border-accent-coral/30 bg-accent-coral/10 px-4 py-3 text-sm text-accent-coral" role="alert">
@@ -103,7 +117,7 @@ export default function OwnerLanding() {
           <StatCard label="Today's Expenses" value={summary.today_expenses} />
         </section>
 
-        <section className="rounded-2xl border border-silver-muted bg-surface-light p-6 shadow-card">
+        <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)]">
           <div className="flex items-center justify-between gap-4 mb-6">
             <div>
               <h2 className="text-xl font-semibold text-ink-dark">Stores</h2>
@@ -129,7 +143,8 @@ export default function OwnerLanding() {
                     <th className="pb-3 pr-4 font-medium text-ink-dark">Name</th>
                     <th className="pb-3 pr-4 font-medium text-ink-dark">Status</th>
                     <th className="pb-3 pr-4 font-medium text-ink-dark">Managers</th>
-                    <th className="pb-3 font-medium text-ink-dark">Slug</th>
+                    <th className="pb-3 pr-4 font-medium text-ink-dark">Slug</th>
+                    <th className="pb-3 font-medium text-ink-dark text-right">Dashboard</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-silver-muted">
@@ -138,7 +153,15 @@ export default function OwnerLanding() {
                       <td className="py-3 pr-4 font-medium text-ink-dark">{store.name}</td>
                       <td className="py-3 pr-4 text-text-muted">{store.status}</td>
                       <td className="py-3 pr-4 text-text-muted">{store.manager_count}</td>
-                      <td className="py-3 text-text-muted">{store.slug}</td>
+                      <td className="py-3 pr-4 text-text-muted">{store.slug}</td>
+                      <td className="py-3 text-right">
+                        <Link
+                          to={`/${store.slug}/dashboard`}
+                          className="inline-flex items-center rounded-lg bg-brand-primary/10 px-3 py-1.5 text-xs font-semibold text-brand-deep hover:bg-brand-primary/20 transition"
+                        >
+                          Open Dashboard →
+                        </Link>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -146,20 +169,18 @@ export default function OwnerLanding() {
             </div>
           )}
         </section>
-      </div>
-
       {showUpgrade ? (
         <UpgradeModal contactNumber={contactNumber} onClose={() => setShowUpgrade(false)} />
       ) : null}
-    </main>
+    </div>
   )
 }
 
 function StatCard({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-2xl border border-silver-muted bg-surface-light p-5 shadow-card">
-      <p className="text-sm text-text-muted">{label}</p>
-      <p className="mt-3 text-3xl font-semibold text-ink-dark">{value}</p>
+    <div className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-5 shadow-[0_8px_32px_rgba(22,137,216,0.08)] transition-transform hover:-translate-y-0.5">
+      <p className="text-sm font-medium text-text-muted">{label}</p>
+      <p className="mt-3 text-3xl font-bold text-ink-dark">{value}</p>
     </div>
   )
 }

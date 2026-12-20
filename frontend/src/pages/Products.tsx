@@ -1,21 +1,116 @@
-import { useState } from 'react'
-import { getToken } from '../api/client'
+import { useEffect, useState } from 'react'
+import { api, getToken, type OwnerSummary } from '../api/client'
 
-type ImportResult = {
+interface ProductItem {
+  id: string
+  name: string
+  sku?: string
+  category?: { name?: string } | null
+  brand?: { name?: string } | null
+  selling_price?: string | number
+  cost_price?: string | number
+  stock_quantity?: number
+  status?: string
+}
+
+interface ImportResult {
   created: number
   errors: Array<{ row: number; message: string }>
   dry_run: boolean
 }
 
 export default function Products() {
+  const [stores, setStores] = useState<OwnerSummary['store_list']>([])
   const [storeId, setStoreId] = useState('')
+  const [isOwner, setIsOwner] = useState(true)
+  const [products, setProducts] = useState<ProductItem[]>([])
+  const [search, setSearch] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  // Add Product modal/form state (Owner only)
+  const [showAdd, setShowAdd] = useState(false)
+  const [newName, setNewName] = useState('')
+  const [newSku, setNewSku] = useState('')
+  const [newPrice, setNewPrice] = useState('')
+  const [newCost, setNewCost] = useState('')
+
+  // CSV Import/Export
   const [file, setFile] = useState<File | null>(null)
   const [result, setResult] = useState<ImportResult | null>(null)
   const [message, setMessage] = useState<string | null>(null)
 
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [me, summary] = await Promise.all([
+          api<{ role?: string; user?: { role?: string } }>('/api/v1/me'),
+          api<OwnerSummary>('/api/v1/owner/summary'),
+        ])
+        const role = me.role ?? me.user?.role ?? 'owner'
+        setIsOwner(role === 'owner' || role === 'super_admin')
+        setStores(summary.store_list)
+        if (summary.store_list.length > 0) {
+          setStoreId(String(summary.store_list[0].id))
+        }
+      } catch {
+        // fallback if /me or /owner/summary fails
+      } finally {
+        setLoading(false)
+      }
+    })()
+  }, [])
+
+  async function loadProducts(targetStoreId: string) {
+    if (!targetStoreId) return
+    try {
+      setLoading(true)
+      const data = await api<{ data?: ProductItem[] } | ProductItem[]>(
+        `/api/v1/products?store_id=${encodeURIComponent(targetStoreId)}`,
+      )
+      setProducts(Array.isArray(data) ? data : (data.data ?? []))
+    } catch {
+      setProducts([])
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (storeId) {
+      void loadProducts(storeId)
+    }
+  }, [storeId])
+
+  async function handleCreateProduct(e: React.FormEvent) {
+    e.preventDefault()
+    if (!isOwner || !storeId || !newName.trim()) return
+    try {
+      await api('/api/v1/products', {
+        method: 'POST',
+        body: JSON.stringify({
+          store_id: storeId,
+          name: newName.trim(),
+          sku: newSku.trim() || undefined,
+          selling_price: newPrice ? Number(newPrice) : 0,
+          cost_price: newCost ? Number(newCost) : 0,
+        }),
+      })
+      setNewName('')
+      setNewSku('')
+      setNewPrice('')
+      setNewCost('')
+      setShowAdd(false)
+      setMessage('Product created.')
+      await loadProducts(storeId)
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Could not create product.')
+    }
+  }
+
   async function handleImport() {
+    if (!isOwner) return
     if (!file || !storeId) {
-      setMessage('Store ID and file are required.')
+      setMessage('Store and CSV file are required.')
       return
     }
 
@@ -35,12 +130,13 @@ export default function Products() {
     }
 
     setResult(data)
-    setMessage(null)
+    setMessage('Import completed.')
+    await loadProducts(storeId)
   }
 
   async function handleExport() {
     if (!storeId) {
-      setMessage('Store ID is required.')
+      setMessage('Store is required.')
       return
     }
 
@@ -58,63 +154,204 @@ export default function Products() {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = 'products-page-1.csv'
+    link.download = 'products.csv'
     link.click()
     URL.revokeObjectURL(url)
   }
 
+  const filtered = products.filter((p) => {
+    const q = search.trim().toLowerCase()
+    if (!q) return true
+    return (
+      p.name.toLowerCase().includes(q) ||
+      (p.sku ?? '').toLowerCase().includes(q) ||
+      (p.brand?.name ?? '').toLowerCase().includes(q)
+    )
+  })
+
   return (
-    <main className="min-h-screen bg-navy px-4 py-8 text-white">
-      <div className="mx-auto max-w-3xl rounded-3xl border border-white/10 bg-white/5 p-6">
-        <h1 className="text-2xl font-semibold">Products import/export</h1>
-        <p className="mt-2 text-sm text-white/70">CSV import reports row errors. Export is capped to 100 rows per page.</p>
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">
+            Stock Management
+          </p>
+          <h1 className="mt-1 text-3xl font-bold text-ink-dark">Inventory & Products</h1>
+          <p className="mt-1 text-sm text-text-muted">
+            {isOwner
+              ? 'Full access: create, view, update, and import/export stock.'
+              : 'View-only access: browse store inventory and stock levels.'}
+          </p>
+        </div>
 
-        <label className="mt-6 block text-sm text-white/70">
-          Store ID
-          <input
-            className="mt-2 w-full rounded-xl border border-white/10 bg-navy/60 px-3 py-2 text-white"
-            value={storeId}
-            onChange={(e) => setStoreId(e.target.value)}
-          />
-        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          {stores.length > 0 ? (
+            <select
+              value={storeId}
+              onChange={(e) => setStoreId(e.target.value)}
+              className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm font-medium text-ink-dark outline-none focus:border-brand-primary"
+            >
+              {stores.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          ) : null}
 
-        <label className="mt-4 block text-sm text-white/70">
-          CSV file
-          <input
-            className="mt-2 block w-full text-sm"
-            type="file"
-            accept=".csv,.txt,.xlsx"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          />
-        </label>
+          {isOwner ? (
+            <button
+              type="button"
+              onClick={() => setShowAdd((prev) => !prev)}
+              className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand hover:opacity-95 transition"
+            >
+              {showAdd ? 'Close Form' : '+ Add Product'}
+            </button>
+          ) : null}
+        </div>
+      </div>
 
-        {message ? <p className="mt-4 text-sm text-red-200">{message}</p> : null}
+      {message ? (
+        <div className="rounded-xl border border-brand-primary/30 bg-brand-primary/10 px-4 py-3 text-sm text-brand-deep">
+          {message}
+        </div>
+      ) : null}
 
-        <div className="mt-6 flex gap-3">
-          <button type="button" onClick={() => void handleImport()} className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold">
-            Import
+      {isOwner && showAdd ? (
+        <form
+          onSubmit={(e) => void handleCreateProduct(e)}
+          className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4"
+        >
+          <h2 className="text-lg font-semibold text-ink-dark">Add New Product</h2>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <input
+              type="text"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Product name *"
+              required
+              className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
+            />
+            <input
+              type="text"
+              value={newSku}
+              onChange={(e) => setNewSku(e.target.value)}
+              placeholder="SKU / Barcode"
+              className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
+            />
+            <input
+              type="number"
+              step="0.01"
+              value={newCost}
+              onChange={(e) => setNewCost(e.target.value)}
+              placeholder="Cost price"
+              className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
+            />
+            <input
+              type="number"
+              step="0.01"
+              value={newPrice}
+              onChange={(e) => setNewPrice(e.target.value)}
+              placeholder="Selling price"
+              className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
+            />
+          </div>
+          <button
+            type="submit"
+            className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand hover:opacity-95 transition"
+          >
+            Save Product
           </button>
-          <button type="button" onClick={() => void handleExport()} className="rounded-xl border border-white/20 px-4 py-2 text-sm font-semibold">
-            Export page 1
+        </form>
+      ) : null}
+
+      {/* Product List */}
+      <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className="text-lg font-semibold text-ink-dark">Stock List</h2>
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by name, SKU, brand..."
+            className="w-full sm:w-72 rounded-xl border border-white/80 bg-white/80 px-4 py-2 text-sm text-ink-dark outline-none focus:border-brand-primary"
+          />
+        </div>
+
+        {loading ? (
+          <p className="py-8 text-center text-sm text-text-muted">Loading stock…</p>
+        ) : filtered.length === 0 ? (
+          <div className="rounded-2xl border-2 border-dashed border-silver-muted bg-white/40 px-6 py-10 text-center">
+            <p className="text-base font-medium text-ink-dark">No products found</p>
+            <p className="mt-1 text-sm text-text-muted">
+              {isOwner ? 'Add a product or import a CSV to get started.' : 'No stock items in this store yet.'}
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-left text-sm">
+              <thead className="border-b border-silver-muted/60 text-text-muted">
+                <tr>
+                  <th className="pb-3 pr-4 font-medium text-ink-dark">Product</th>
+                  <th className="pb-3 pr-4 font-medium text-ink-dark">SKU</th>
+                  <th className="pb-3 pr-4 font-medium text-ink-dark">Brand</th>
+                  <th className="pb-3 pr-4 font-medium text-ink-dark">Selling Price</th>
+                  <th className="pb-3 font-medium text-ink-dark">Stock</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-silver-muted/40">
+                {filtered.map((item) => (
+                  <tr key={item.id} className="hover:bg-white/50 transition-colors">
+                    <td className="py-3 pr-4 font-medium text-ink-dark">{item.name}</td>
+                    <td className="py-3 pr-4 text-text-muted">{item.sku || '—'}</td>
+                    <td className="py-3 pr-4 text-text-muted">{item.brand?.name || '—'}</td>
+                    <td className="py-3 pr-4 text-text-muted">{item.selling_price ?? '0.00'}</td>
+                    <td className="py-3 font-semibold text-ink-dark">{item.stock_quantity ?? 0}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* CSV Import / Export */}
+      <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4">
+        <h2 className="text-lg font-semibold text-ink-dark">CSV Import / Export</h2>
+        <div className="flex flex-wrap items-center gap-3">
+          {isOwner ? (
+            <>
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                className="text-sm text-ink-dark"
+              />
+              <button
+                type="button"
+                onClick={() => void handleImport()}
+                className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-4 py-2 text-sm font-semibold text-white shadow-brand hover:opacity-95"
+              >
+                Import CSV
+              </button>
+            </>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => void handleExport()}
+            className="rounded-xl border border-brand-primary/30 bg-white/80 px-4 py-2 text-sm font-semibold text-brand-deep hover:bg-white"
+          >
+            Export CSV
           </button>
         </div>
 
         {result ? (
-          <div className="mt-6 rounded-2xl border border-white/10 bg-navy/40 p-4 text-sm">
-            <p>Created: {result.created}</p>
-            <p>Errors: {result.errors.length}</p>
-            {result.errors.length > 0 ? (
-              <ul className="mt-2 list-disc pl-5 text-red-200">
-                {result.errors.map((err) => (
-                  <li key={`${err.row}-${err.message}`}>
-                    Row {err.row}: {err.message}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
+          <p className="text-sm text-text-muted">
+            Created: <strong className="text-ink-dark">{result.created}</strong> | Errors:{' '}
+            <strong className="text-ink-dark">{result.errors.length}</strong>
+          </p>
         ) : null}
-      </div>
-    </main>
+      </section>
+    </div>
   )
 }

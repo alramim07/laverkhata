@@ -1,0 +1,147 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { NavLink, useNavigate, useParams } from 'react-router-dom'
+
+interface StorePOSLayoutProps {
+  children: ReactNode
+}
+
+function formatTime(date: Date) {
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+}
+
+function formatDate(date: Date) {
+  return date.toLocaleDateString([], { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' })
+}
+
+export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
+  const { storeSlug } = useParams<{ storeSlug: string }>()
+  const navigate = useNavigate()
+  const [now, setNow] = useState(() => new Date())
+  const [mobileOpen, setMobileOpen] = useState(false)
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  function handleLogout() {
+    localStorage.removeItem('laverkhata.token')
+    navigate('/login', { replace: true })
+  }
+
+  const base = `/${storeSlug || 'store'}`
+  const navItems = [
+    { to: `${base}/dashboard`, label: '1. Dashboard' },
+    { to: `${base}/contacts`, label: '2. Contacts' },
+    { to: `${base}/products`, label: '3. Products' },
+    { to: `${base}/categories`, label: '4. Categories' },
+    { to: `${base}/brands`, label: '5. Brands' },
+    { to: `${base}/warranties`, label: '6. Warranties' },
+    { to: `${base}/purchases`, label: '7. Stock Purchase History' },
+    { to: `${base}/payments`, label: '8. Payment Options' },
+    { to: `${base}/invoices`, label: '9. Invoice' },
+  ]
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col justify-between p-4">
+      <div>
+        <div className="flex items-center gap-3 px-3 py-3 mb-5 rounded-2xl bg-white/60 border border-white/80 shadow-sm">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#1689D8] to-[#0B4F8A] text-white font-bold shadow-brand">
+            {(storeSlug || 'S').slice(0, 2).toUpperCase()}
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-base font-bold text-ink-dark capitalize">{storeSlug || 'Store'}</p>
+            <p className="text-[11px] font-medium text-brand-primary">Store POS</p>
+          </div>
+        </div>
+
+        <nav className="space-y-1" aria-label="Store POS Navigation">
+          {navItems.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              onClick={() => setMobileOpen(false)}
+              className={({ isActive }) =>
+                [
+                  'flex items-center rounded-xl px-3.5 py-2 text-sm font-medium transition-all',
+                  isActive
+                    ? 'bg-gradient-to-r from-[#1689D8] to-[#52B6F2] text-white shadow-brand'
+                    : 'text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep',
+                ].join(' ')
+              }
+            >
+              {item.label}
+            </NavLink>
+          ))}
+        </nav>
+      </div>
+
+      <div className="space-y-2 pt-4">
+        <NavLink
+          to="/"
+          className="flex w-full items-center justify-center rounded-xl border border-white/80 bg-white/70 px-3.5 py-2 text-xs font-semibold text-brand-deep hover:bg-white transition"
+        >
+          ← Owner Dashboard
+        </NavLink>
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="flex w-full items-center justify-center rounded-xl border border-white/70 bg-white/60 px-3.5 py-2 text-sm font-semibold text-accent-coral transition-all hover:bg-accent-coral hover:text-white"
+        >
+          Logout
+        </button>
+      </div>
+    </div>
+  )
+
+  return (
+    <div className="relative min-h-screen bg-gradient-to-br from-[#eaf4fc] via-[#f4f9ff] to-[#dcecfb] text-ink-dark">
+      <div className="relative z-10 flex min-h-screen">
+        <aside className="hidden lg:block w-64 shrink-0 border-r border-white/70 bg-white/55 backdrop-blur-xl shadow-[0_8px_32px_rgba(22,137,216,0.08)]">
+          <div className="sticky top-0 h-screen overflow-y-auto">{sidebarContent}</div>
+        </aside>
+
+        {mobileOpen ? (
+          <div className="fixed inset-0 z-50 flex lg:hidden">
+            <div className="fixed inset-0 bg-ink-dark/30 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
+            <aside className="relative z-10 w-64 border-r border-white/70 bg-white/85 backdrop-blur-xl shadow-2xl">
+              {sidebarContent}
+            </aside>
+          </div>
+        ) : null}
+
+        <div className="flex flex-1 flex-col min-w-0">
+          <header className="sticky top-0 z-30 border-b border-white/70 bg-white/55 backdrop-blur-xl px-4 sm:px-8 py-3.5">
+            <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setMobileOpen(true)}
+                  className="inline-flex lg:hidden items-center justify-center rounded-xl border border-white/80 bg-white/70 p-2 text-ink-dark"
+                  aria-label="Open menu"
+                >
+                  ☰
+                </button>
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">Store POS</p>
+                  <p className="text-sm font-semibold text-ink-dark capitalize">{storeSlug}</p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 rounded-2xl border border-white/80 bg-white/65 px-4 py-2 shadow-sm">
+                <div className="text-right">
+                  <p className="text-sm font-bold tabular-nums text-ink-dark leading-tight">{formatTime(now)}</p>
+                  <p className="text-[11px] font-medium text-text-muted leading-tight">{formatDate(now)}</p>
+                </div>
+              </div>
+            </div>
+          </header>
+
+          <main className="flex-1 px-4 sm:px-8 py-8">
+            <div className="mx-auto max-w-6xl">{children}</div>
+          </main>
+        </div>
+      </div>
+    </div>
+  )
+}
