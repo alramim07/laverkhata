@@ -81,7 +81,7 @@ final class AuthController extends Controller
             ->orWhere('username', $validated['login'])
             ->first();
 
-        if (! $manager || ! Hash::check($validated['password'], $manager->password)) {
+        if (! $manager || ! Hash::check($validated['password'], $manager->password_hash)) {
             throw ValidationException::withMessages([
                 'login' => 'Invalid manager credentials.',
             ]);
