@@ -16,11 +16,14 @@ export default function ManagerLogin() {
     setLoading(true)
 
     try {
-      const res = await api<{ token: string; store_slug: string }>('/api/v1/auth/manager-login', {
+      const res = await api<{ token: string; store_id: string; store_slug: string }>('/api/v1/auth/manager-login', {
         method: 'POST',
         body: JSON.stringify({ login: login.trim(), password }),
       })
       localStorage.setItem('laverkhata.token', res.token)
+      localStorage.setItem('laverkhata.role', 'manager')
+      localStorage.setItem('laverkhata.manager_store_id', res.store_id)
+      localStorage.setItem('laverkhata.manager_store_slug', res.store_slug)
       navigate(`/${res.store_slug}/dashboard`, { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid manager credentials.')

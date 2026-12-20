@@ -99,14 +99,18 @@ export default function StoreDashboard() {
     void (async () => {
       try {
         setLoading(true)
-        const summary = await api<OwnerSummary>('/api/v1/owner/summary')
-        const matched = summary.store_list.find((s) => s.slug === storeSlug)
-        if (!matched) {
+        let targetStoreId = localStorage.getItem('laverkhata.manager_store_id') || ''
+        if (!targetStoreId) {
+          const summary = await api<OwnerSummary>('/api/v1/owner/summary')
+          const matched = summary.store_list.find((s) => s.slug === storeSlug)
+          targetStoreId = matched?.id ?? ''
+        }
+        if (!targetStoreId) {
           setData({})
           return
         }
         const res = await api<StoreDashboardData>(
-          `/api/v1/store/dashboard?store_id=${encodeURIComponent(matched.id)}`,
+          `/api/v1/store/dashboard?store_id=${encodeURIComponent(targetStoreId)}`,
         )
         setData(res)
       } catch {

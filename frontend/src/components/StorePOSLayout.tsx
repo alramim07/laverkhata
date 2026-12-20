@@ -77,12 +77,14 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
       </div>
 
       <div className="space-y-2 pt-4">
-        <NavLink
-          to="/"
-          className="flex w-full items-center justify-center rounded-xl border border-white/80 bg-white/70 px-3.5 py-2 text-xs font-semibold text-brand-deep hover:bg-white transition"
-        >
-          ← Owner Dashboard
-        </NavLink>
+        {localStorage.getItem('laverkhata.role') !== 'manager' ? (
+          <NavLink
+            to="/"
+            className="flex w-full items-center justify-center rounded-xl border border-white/80 bg-white/70 px-3.5 py-2 text-xs font-semibold text-brand-deep hover:bg-white transition"
+          >
+            ← Owner Dashboard
+          </NavLink>
+        ) : null}
         <button
           type="button"
           onClick={handleLogout}

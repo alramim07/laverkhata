@@ -93,6 +93,7 @@ final class AuthController extends Controller
         return response()->json([
             'token' => $token,
             'role' => 'manager',
+            'store_id' => $manager->store_id,
             'store_slug' => $store?->slug ?? 'mainstore',
             'manager' => [
                 'id' => $manager->id,
