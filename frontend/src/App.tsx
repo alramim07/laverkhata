@@ -6,6 +6,9 @@ import Products from './pages/Products'
 import Settings from './pages/Settings'
 import StoreDashboard from './pages/StoreDashboard'
 import StoreContacts from './pages/StoreContacts'
+import StoreCategories from './pages/StoreCategories'
+import StoreBrands from './pages/StoreBrands'
+import StoreWarranties from './pages/StoreWarranties'
 import AppShell from './components/AppShell'
 import StorePOSLayout from './components/StorePOSLayout'
 
@@ -67,17 +70,17 @@ export default function App() {
         } />
         <Route path="/:storeSlug/categories" element={
           <StoreRoute>
-            <StoreModuleStub title="4. Categories" description="Manage product categories and view total quantities." />
+            <StoreCategories />
           </StoreRoute>
         } />
         <Route path="/:storeSlug/brands" element={
           <StoreRoute>
-            <StoreModuleStub title="5. Brands" description="Manage brands, total products, and category counts." />
+            <StoreBrands />
           </StoreRoute>
         } />
         <Route path="/:storeSlug/warranties" element={
           <StoreRoute>
-            <StoreModuleStub title="6. Warranties" description="Track warranty status (Available / Expired), customer details, and expiry dates." />
+            <StoreWarranties />
           </StoreRoute>
         } />
         <Route path="/:storeSlug/purchases" element={
