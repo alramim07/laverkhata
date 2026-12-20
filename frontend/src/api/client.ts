@@ -60,3 +60,11 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   return data
 }
+
+export async function resolveStoreId(storeSlug?: string): Promise<string> {
+  const mgrStoreId = localStorage.getItem('laverkhata.manager_store_id')
+  if (mgrStoreId) return mgrStoreId
+  if (!storeSlug) return ''
+  const summary = await api<OwnerSummary>('/api/v1/owner/summary')
+  return summary.store_list.find((s) => s.slug === storeSlug)?.id ?? ''
+}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { api, type OwnerSummary } from '../api/client'
+import { api, resolveStoreId } from '../api/client'
 
 interface ContactItem {
   id: string
@@ -40,14 +40,13 @@ export default function StoreContacts() {
   useEffect(() => {
     void (async () => {
       try {
-        const summary = await api<OwnerSummary>('/api/v1/owner/summary')
-        const matched = summary.store_list.find((s) => s.slug === storeSlug)
-        if (!matched) return
-        setStoreId(matched.id)
+        const targetId = await resolveStoreId(storeSlug)
+        if (!targetId) return
+        setStoreId(targetId)
         const [sup, cus, br] = await Promise.all([
-          api<{ data?: ContactItem[] } | ContactItem[]>(`/api/v1/suppliers?store_id=${matched.id}`).catch(() => []),
-          api<{ data?: ContactItem[] } | ContactItem[]>(`/api/v1/customers?store_id=${matched.id}`).catch(() => []),
-          api<{ data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>>(`/api/v1/brands?store_id=${matched.id}`).catch(() => []),
+          api<{ data?: ContactItem[] } | ContactItem[]>(`/api/v1/suppliers?store_id=${targetId}`).catch(() => []),
+          api<{ data?: ContactItem[] } | ContactItem[]>(`/api/v1/customers?store_id=${targetId}`).catch(() => []),
+          api<{ data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>>(`/api/v1/brands?store_id=${targetId}`).catch(() => []),
         ])
         setSuppliers(Array.isArray(sup) ? sup : (sup.data ?? []))
         setCustomers(Array.isArray(cus) ? cus : (cus.data ?? []))

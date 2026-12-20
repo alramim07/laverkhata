@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { api, type OwnerSummary } from '../api/client'
+import { api, resolveStoreId } from '../api/client'
 
 interface InvoiceRow {
   id: string
@@ -30,11 +30,10 @@ export default function StoreInvoices() {
 
   useEffect(() => {
     void (async () => {
-      const summary = await api<OwnerSummary>('/api/v1/owner/summary').catch(() => null)
-      const matched = summary?.store_list.find((s) => s.slug === storeSlug)
-      if (!matched) return
-      setStoreId(matched.id)
-      const res = await api<{ data?: InvoiceRow[] } | InvoiceRow[]>(`/api/v1/invoices?store_id=${matched.id}`).catch(() => [])
+      const targetId = await resolveStoreId(storeSlug)
+      if (!targetId) return
+      setStoreId(targetId)
+      const res = await api<{ data?: InvoiceRow[] } | InvoiceRow[]>(`/api/v1/invoices?store_id=${targetId}`).catch(() => [])
       setInvoices(Array.isArray(res) ? res : (res.data ?? []))
     })()
   }, [storeSlug])
