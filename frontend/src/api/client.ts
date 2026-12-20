@@ -46,6 +46,12 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const data = (await response.json().catch(() => ({}))) as T & ApiError
 
   if (!response.ok) {
+    if (response.status === 401) {
+      localStorage.removeItem(TOKEN_KEY)
+      if (!window.location.pathname.startsWith('/login')) {
+        window.location.href = '/login'
+      }
+    }
     const error = new Error(data.message || 'Request failed') as Error & { status: number; data: ApiError }
     error.status = response.status
     error.data = data
