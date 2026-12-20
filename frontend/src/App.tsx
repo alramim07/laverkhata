@@ -9,6 +9,8 @@ import StoreContacts from './pages/StoreContacts'
 import StoreCategories from './pages/StoreCategories'
 import StoreBrands from './pages/StoreBrands'
 import StoreWarranties from './pages/StoreWarranties'
+import StorePurchases from './pages/StorePurchases'
+import StorePayments from './pages/StorePayments'
 import AppShell from './components/AppShell'
 import StorePOSLayout from './components/StorePOSLayout'
 
@@ -85,12 +87,12 @@ export default function App() {
         } />
         <Route path="/:storeSlug/purchases" element={
           <StoreRoute>
-            <StoreModuleStub title="7. Stock Purchase History" description="Create purchases, view Purchase List, and approve pending purchases." />
+            <StorePurchases />
           </StoreRoute>
         } />
         <Route path="/:storeSlug/payments" element={
           <StoreRoute>
-            <StoreModuleStub title="8. Payment Options" description="Configure cash, bank, and mobile payment accounts." />
+            <StorePayments />
           </StoreRoute>
         } />
         <Route path="/:storeSlug/invoices" element={
