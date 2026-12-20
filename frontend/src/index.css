@@ -95,6 +95,22 @@ html.light {
   box-sizing: border-box;
 }
 
+@layer base {
+  input:not([type='checkbox']):not([type='radio']):not([type='file']),
+  select,
+  textarea {
+    border-color: rgba(22, 137, 216, 0.35) !important;
+  }
+
+  input:not([type='checkbox']):not([type='radio']):not([type='file']):focus,
+  select:focus,
+  textarea:focus {
+    border-color: #1689D8 !important;
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(22, 137, 216, 0.12);
+  }
+}
+
 body {
   margin: 0;
   min-width: 320px;
