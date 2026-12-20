@@ -69,6 +69,39 @@ final class AuthController extends Controller
         return response()->json(['message' => 'Logged out.']);
     }
 
+    public function managerLogin(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'login' => ['required', 'string'],
+            'password' => ['required', 'string'],
+        ]);
+
+        $manager = \App\Models\Manager::query()
+            ->where('email', $validated['login'])
+            ->orWhere('username', $validated['login'])
+            ->first();
+
+        if (! $manager || ! Hash::check($validated['password'], $manager->password)) {
+            throw ValidationException::withMessages([
+                'login' => 'Invalid manager credentials.',
+            ]);
+        }
+
+        $store = \App\Models\Store::query()->find($manager->store_id);
+        $token = $manager->createToken('manager-pos', ['manager'])->plainTextToken;
+
+        return response()->json([
+            'token' => $token,
+            'role' => 'manager',
+            'store_slug' => $store?->slug ?? 'mainstore',
+            'manager' => [
+                'id' => $manager->id,
+                'name' => $manager->name,
+                'email' => $manager->email,
+            ],
+        ]);
+    }
+
     public function me(Request $request): JsonResponse
     {
         /** @var Owner $owner */

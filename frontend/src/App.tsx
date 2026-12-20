@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import Login from './pages/Login'
+import ManagerLogin from './pages/ManagerLogin'
 import Credentials from './pages/Credentials'
 import OwnerLanding from './pages/OwnerLanding'
 import Products from './pages/Products'
@@ -30,6 +31,7 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<Login />} />
+        <Route path="/manager/login" element={<ManagerLogin />} />
         <Route path="/credentials" element={<Credentials />} />
         <Route path="/" element={
           <PrivateRoute>
