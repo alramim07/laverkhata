@@ -11,6 +11,7 @@ import StoreBrands from './pages/StoreBrands'
 import StoreWarranties from './pages/StoreWarranties'
 import StorePurchases from './pages/StorePurchases'
 import StorePayments from './pages/StorePayments'
+import StoreInvoices from './pages/StoreInvoices'
 import AppShell from './components/AppShell'
 import StorePOSLayout from './components/StorePOSLayout'
 
@@ -97,7 +98,7 @@ export default function App() {
         } />
         <Route path="/:storeSlug/invoices" element={
           <StoreRoute>
-            <StoreModuleStub title="9. Invoice" description="Create POS invoices with IMEI/Barcode scan, split payments, and view Invoice List." />
+            <StoreInvoices />
           </StoreRoute>
         } />
         <Route path="*" element={<Navigate to="/" replace />} />
