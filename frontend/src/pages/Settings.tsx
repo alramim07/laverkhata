@@ -369,11 +369,11 @@ export default function Settings() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-ink-dark mb-1.5">Shop Logo</label>
+            <label className="block text-sm font-medium text-ink-dark mb-1.5">Company Logo</label>
             <div className="flex items-center gap-4">
               <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl border border-white/80 bg-white/80 shadow-sm">
                 {logoPreview ? (
-                  <img src={logoPreview} alt="Shop Logo" className="h-full w-full object-cover" />
+                  <img src={logoPreview} alt="Company Logo" className="h-full w-full object-cover" />
                 ) : (
                   <span className="text-xs font-semibold text-text-muted">No Logo</span>
                 )}
