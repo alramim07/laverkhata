@@ -25,8 +25,6 @@ final class ManagerController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $this->authorize('manage', Manager::class);
-
         /** @var Owner $owner */
         $owner = $request->user();
 

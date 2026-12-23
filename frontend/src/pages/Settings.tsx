@@ -613,19 +613,25 @@ export default function Settings() {
           </div>
         </form>
 
-        {managers.length > 0 ? (
-          <div className="overflow-x-auto pt-2">
-            <table className="min-w-full text-left text-sm">
-              <thead className="text-text-muted border-b border-silver-muted/60">
+        <div className="overflow-x-auto pt-2">
+          <table className="min-w-full text-left text-sm">
+            <thead className="text-text-muted border-b border-silver-muted/60">
+              <tr>
+                <th className="pb-2.5 pr-4 font-medium">Name</th>
+                <th className="pb-2.5 pr-4 font-medium">Email</th>
+                <th className="pb-2.5 pr-4 font-medium">Store</th>
+                <th className="pb-2.5 font-medium text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-silver-muted/40">
+              {managers.length === 0 ? (
                 <tr>
-                  <th className="pb-2.5 pr-4 font-medium">Name</th>
-                  <th className="pb-2.5 pr-4 font-medium">Email</th>
-                  <th className="pb-2.5 pr-4 font-medium">Store</th>
-                  <th className="pb-2.5 font-medium text-right">Actions</th>
+                  <td colSpan={4} className="py-4 text-center text-text-muted">
+                    No store managers found.
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-silver-muted/40">
-                {managers.map((m) => (
+              ) : (
+                managers.map((m) => (
                   <tr key={m.id}>
                     <td className="py-3 pr-4 font-medium text-ink-dark">{m.name}</td>
                     <td className="py-3 pr-4 text-text-muted">{m.email}</td>
@@ -647,11 +653,11 @@ export default function Settings() {
                       </button>
                     </td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : null}
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </section>
     </div>
   )
