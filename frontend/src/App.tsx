@@ -18,20 +18,21 @@ import StorePOSLayout from './components/StorePOSLayout'
 
 function PrivateRoute({ children }: { children: React.ReactNode }) {
   const token = localStorage.getItem('laverkhata.token')
-  return token ? <AppShell>{children}</AppShell> : <Navigate to="/login" replace />
+  return token ? <AppShell>{children}</AppShell> : <Navigate to="/owner/login" replace />
 }
 
 function StoreRoute({ children }: { children: React.ReactNode }) {
   const token = localStorage.getItem('laverkhata.token')
   const isManager = localStorage.getItem('laverkhata.role') === 'manager'
-  return token ? <StorePOSLayout>{children}</StorePOSLayout> : <Navigate to={isManager ? '/manager/login' : '/login'} replace />
+  return token ? <StorePOSLayout>{children}</StorePOSLayout> : <Navigate to={isManager ? '/manager/login' : '/owner/login'} replace />
 }
 
 export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/login" element={<Login />} />
+        <Route path="/owner/login" element={<Login />} />
+        <Route path="/login" element={<Navigate to="/owner/login" replace />} />
         <Route path="/manager/login" element={<ManagerLogin />} />
         <Route path="/credentials" element={<Credentials />} />
         <Route path="/" element={

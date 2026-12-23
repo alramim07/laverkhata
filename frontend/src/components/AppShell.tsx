@@ -69,7 +69,7 @@ export default function AppShell({ children }: AppShellProps) {
 
   function handleLogout() {
     localStorage.removeItem('laverkhata.token')
-    navigate('/login', { replace: true })
+    navigate('/owner/login', { replace: true })
   }
 
   const navItems = [
