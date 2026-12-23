@@ -615,7 +615,9 @@ export default function Settings() {
           </div>
         </form>
 
-        <div className="overflow-x-auto pt-2">
+        <div className="pt-2 space-y-3">
+          <h3 className="text-sm font-semibold text-ink-dark">Manager's List</h3>
+          <div className="overflow-x-auto">
           <table className="min-w-full text-left text-sm">
             <thead className="text-text-muted border-b border-silver-muted/60">
               <tr>
@@ -659,6 +661,7 @@ export default function Settings() {
               )}
             </tbody>
           </table>
+          </div>
         </div>
       </section>
     </div>
