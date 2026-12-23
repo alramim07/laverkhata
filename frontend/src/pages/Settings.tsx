@@ -39,7 +39,8 @@ export default function Settings() {
   const [managers, setManagers] = useState<ManagerItem[]>(() => {
     try {
       const saved = localStorage.getItem('laverkhata.managers')
-      return saved ? (JSON.parse(saved) as ManagerItem[]) : []
+      const parsed = saved ? JSON.parse(saved) : []
+      return Array.isArray(parsed) ? (parsed as ManagerItem[]) : []
     } catch {
       return []
     }
@@ -82,11 +83,12 @@ export default function Settings() {
         const [me, summary, mgrList] = await Promise.all([
           api<{ user?: { name?: string; email?: string } }>('/api/v1/me'),
           api<OwnerSummary>('/api/v1/owner/summary'),
-          api<ManagerItem[]>('/api/v1/managers').catch(() => null),
+          api<ManagerItem[] | { data?: ManagerItem[] }>('/api/v1/managers').catch(() => null),
         ])
         if (mgrList) {
-          setManagers(mgrList)
-          localStorage.setItem('laverkhata.managers', JSON.stringify(mgrList))
+          const list = Array.isArray(mgrList) ? mgrList : (mgrList.data ?? [])
+          setManagers(list)
+          localStorage.setItem('laverkhata.managers', JSON.stringify(list))
         }
         if (me.user?.email) {
           setAdminEmail(me.user.email)
