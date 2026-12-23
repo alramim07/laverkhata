@@ -48,8 +48,9 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!response.ok) {
     if (response.status === 401) {
       localStorage.removeItem(TOKEN_KEY)
-      if (!window.location.pathname.startsWith('/login')) {
-        window.location.href = '/login'
+      if (!window.location.pathname.endsWith('/login')) {
+        const isManager = localStorage.getItem('laverkhata.role') === 'manager'
+        window.location.href = isManager ? '/manager/login' : '/owner/login'
       }
     }
     const error = new Error(data.message || 'Request failed') as Error & { status: number; data: ApiError }
