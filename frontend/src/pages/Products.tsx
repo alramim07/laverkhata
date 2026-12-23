@@ -317,7 +317,18 @@ export default function Products() {
 
       {/* CSV Import / Export */}
       <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4">
-        <h2 className="text-lg font-semibold text-ink-dark">CSV Import / Export</h2>
+        <div>
+          <h2 className="text-lg font-semibold text-ink-dark">CSV Import / Export</h2>
+          <p className="mt-1 text-xs text-text-muted">
+            Required CSV columns: <code className="rounded bg-white/80 px-1.5 py-0.5 text-brand-deep font-mono">name</code>,{' '}
+            <code className="rounded bg-white/80 px-1.5 py-0.5 text-brand-deep font-mono">selling_price</code>. Optional:{' '}
+            <code className="rounded bg-white/80 px-1.5 py-0.5 text-brand-deep font-mono">sku</code>,{' '}
+            <code className="rounded bg-white/80 px-1.5 py-0.5 text-brand-deep font-mono">category</code>,{' '}
+            <code className="rounded bg-white/80 px-1.5 py-0.5 text-brand-deep font-mono">brand</code>,{' '}
+            <code className="rounded bg-white/80 px-1.5 py-0.5 text-brand-deep font-mono">cost_price</code>,{' '}
+            <code className="rounded bg-white/80 px-1.5 py-0.5 text-brand-deep font-mono">warranty_months</code>.
+          </p>
+        </div>
         <div className="flex flex-wrap items-center gap-3">
           {isOwner ? (
             <>
