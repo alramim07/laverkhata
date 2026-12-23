@@ -44,6 +44,8 @@ Route::prefix('v1')->group(function (): void {
         Route::post('stores', [StoreController::class, 'store'])
             ->middleware(['owner.only', 'must.change.credentials', 'rate.limit:store_create']);
 
+        Route::get('managers', [ManagerController::class, 'index'])
+            ->middleware(['owner.only', 'must.change.credentials']);
         Route::post('managers', [ManagerController::class, 'store'])
             ->middleware(['owner.only', 'must.change.credentials', 'rate.limit:manager_create']);
         Route::delete('managers/{manager}', [ManagerController::class, 'destroy'])

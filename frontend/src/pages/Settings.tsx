@@ -79,10 +79,15 @@ export default function Settings() {
 
     void (async () => {
       try {
-        const [me, summary] = await Promise.all([
+        const [me, summary, mgrList] = await Promise.all([
           api<{ user?: { name?: string; email?: string } }>('/api/v1/me'),
           api<OwnerSummary>('/api/v1/owner/summary'),
+          api<ManagerItem[]>('/api/v1/managers').catch(() => null),
         ])
+        if (mgrList) {
+          setManagers(mgrList)
+          localStorage.setItem('laverkhata.managers', JSON.stringify(mgrList))
+        }
         if (me.user?.email) {
           setAdminEmail(me.user.email)
         }

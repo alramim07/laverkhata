@@ -23,6 +23,30 @@ final class ManagerController extends Controller
     ) {
     }
 
+    public function index(Request $request): JsonResponse
+    {
+        $this->authorize('manage', Manager::class);
+
+        /** @var Owner $owner */
+        $owner = $request->user();
+
+        $managers = Manager::query()
+            ->where('owner_id', $owner->id)
+            ->with('store:id,name')
+            ->orderBy('name')
+            ->get()
+            ->map(fn (Manager $m) => [
+                'id' => $m->id,
+                'name' => $m->name,
+                'username' => $m->username,
+                'email' => $m->email,
+                'storeId' => $m->store_id,
+                'storeName' => $m->store?->name ?? 'Main Store',
+            ]);
+
+        return response()->json($managers);
+    }
+
     public function store(ManagerCreateRequest $request): JsonResponse
     {
         $this->authorize('manage', Manager::class);
