@@ -131,7 +131,26 @@ export default function StorePurchases() {
       setToast('Supplier Name is required.')
       return
     }
-    const totalQty = draftRows.length > 0 ? draftRows.reduce((sum, r) => sum + r.qty, 0) : qty
+    const itemsToSave: DraftRow[] =
+      draftRows.length > 0
+        ? draftRows
+        : productName.trim()
+          ? [
+              {
+                id: String(Date.now()),
+                supplierName: finalSupplier,
+                invNo: invNo.trim(),
+                invDate,
+                productName: productName.trim(),
+                color: color.trim(),
+                imei: imei.trim(),
+                qty,
+                cost: costPrice || '0',
+                sale: salePrice || '0',
+              },
+            ]
+          : []
+    const totalQty = itemsToSave.length > 0 ? itemsToSave.reduce((sum, r) => sum + r.qty, 0) : qty
 
     try {
       const res = await api<{ data?: PurchaseItem } | PurchaseItem>('/api/v1/purchases', {
@@ -142,7 +161,7 @@ export default function StorePurchases() {
           expected_quantity: totalQty,
           invoice_no: invNo.trim() || undefined,
           invoice_date: invDate,
-          items: draftRows,
+          items: itemsToSave,
         }),
       })
       const created = 'data' in res && res.data ? res.data : (res as PurchaseItem)
