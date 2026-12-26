@@ -167,30 +167,19 @@ export default function StorePurchases() {
             className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4"
           >
             <div className="grid gap-4 sm:grid-cols-3">
-              {suppliers.length > 0 ? (
-                <select
-                  value={supplierName}
-                  onChange={(e) => setSupplierName(e.target.value)}
-                  required
-                  className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
-                >
-                  <option value="">Select Supplier *</option>
-                  {suppliers.map((s) => (
-                    <option key={s.id} value={s.name}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  type="text"
-                  value={supplierName}
-                  onChange={(e) => setSupplierName(e.target.value)}
-                  placeholder="Supplier Name *"
-                  required
-                  className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
-                />
-              )}
+              <select
+                value={supplierName}
+                onChange={(e) => setSupplierName(e.target.value)}
+                required
+                className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+              >
+                <option value="">Select Supplier *</option>
+                {suppliers.map((s) => (
+                  <option key={s.id} value={s.name}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
               <input
                 type="text"
                 value={invNo}

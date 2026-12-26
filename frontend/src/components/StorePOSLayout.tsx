@@ -18,6 +18,7 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
   const navigate = useNavigate()
   const [now, setNow] = useState(() => new Date())
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [contactsOpen, setContactsOpen] = useState(true)
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000)
@@ -60,7 +61,53 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
         </div>
 
         <nav className="space-y-1" aria-label="Store POS Navigation">
-          {navItems.map((item) => (
+          <NavLink
+            to={`${base}/dashboard`}
+            onClick={() => setMobileOpen(false)}
+            className={({ isActive }) =>
+              [
+                'flex items-center rounded-xl px-3.5 py-2 text-sm font-medium transition-all',
+                isActive
+                  ? 'bg-gradient-to-r from-[#1689D8] to-[#52B6F2] text-white shadow-brand'
+                  : 'text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep',
+              ].join(' ')
+            }
+          >
+            Dashboard
+          </NavLink>
+
+          <div>
+            <button
+              type="button"
+              onClick={() => setContactsOpen((o) => !o)}
+              className="flex w-full items-center justify-between rounded-xl px-3.5 py-2 text-sm font-medium text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep transition-all"
+            >
+              <span>Contacts</span>
+              <span className="text-xs">{contactsOpen ? '▾' : '▸'}</span>
+            </button>
+            {contactsOpen ? (
+              <div className="ml-4 mt-1 space-y-1 border-l border-brand-primary/20 pl-2.5">
+                <NavLink
+                  to={`${base}/contacts?tab=customers`}
+                  onClick={() => setMobileOpen(false)}
+                  className="block rounded-lg px-3 py-1.5 text-xs font-medium text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep"
+                >
+                  Customer List
+                </NavLink>
+                {localStorage.getItem('laverkhata.role') !== 'manager' ? (
+                  <NavLink
+                    to={`${base}/contacts?tab=add`}
+                    onClick={() => setMobileOpen(false)}
+                    className="block rounded-lg px-3 py-1.5 text-xs font-medium text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep"
+                  >
+                    Suppliers
+                  </NavLink>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          {navItems.slice(2).map((item) => (
             <NavLink
               key={item.to}
               to={item.to}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { api, resolveStoreId } from '../api/client'
 
 interface ContactItem {
@@ -14,10 +14,22 @@ interface ContactItem {
 
 export default function StoreContacts() {
   const { storeSlug } = useParams<{ storeSlug: string }>()
+  const [searchParams] = useSearchParams()
   const isManager = localStorage.getItem('laverkhata.role') === 'manager'
   const [storeId, setStoreId] = useState('')
-  const [tab, setTab] = useState<'add' | 'suppliers' | 'customers'>('add')
-  const [contactType, setContactType] = useState<'supplier' | 'customer'>('customer')
+  const [tab, setTab] = useState<'add' | 'suppliers' | 'customers'>(() => {
+    const t = searchParams.get('tab')
+    if (t === 'customers' || t === 'suppliers' || t === 'add') return t
+    return isManager ? 'customers' : 'add'
+  })
+  const contactType = 'supplier'
+
+  useEffect(() => {
+    const t = searchParams.get('tab')
+    if (t === 'customers' || t === 'suppliers' || t === 'add') {
+      setTab(t)
+    }
+  }, [searchParams])
 
   const [prefix, setPrefix] = useState('')
   const [name, setName] = useState('')
@@ -138,17 +150,6 @@ export default function StoreContacts() {
         >
           <div className="grid gap-4 sm:grid-cols-3">
             <div>
-              <label className="block text-xs font-medium text-text-muted mb-1">Contact Type *</label>
-              <select
-                value={contactType}
-                onChange={(e) => setContactType(e.target.value as 'supplier' | 'customer')}
-                className="w-full rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
-              >
-                <option value="customer">Customer</option>
-                {!isManager ? <option value="supplier">Supplier</option> : null}
-              </select>
-            </div>
-            <div>
               <label className="block text-xs font-medium text-text-muted mb-1">Prefix</label>
               <input
                 type="text"
@@ -159,7 +160,7 @@ export default function StoreContacts() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-text-muted mb-1">Name *</label>
+              <label className="block text-xs font-medium text-text-muted mb-1">Supplier Name *</label>
               <input
                 type="text"
                 value={name}
@@ -178,17 +179,15 @@ export default function StoreContacts() {
                 className="w-full rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
               />
             </div>
-            {contactType === 'supplier' ? (
-              <div>
-                <label className="block text-xs font-medium text-text-muted mb-1">Alternate Number</label>
-                <input
-                  type="text"
-                  value={altNumber}
-                  onChange={(e) => setAltNumber(e.target.value)}
-                  className="w-full rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
-                />
-              </div>
-            ) : null}
+            <div>
+              <label className="block text-xs font-medium text-text-muted mb-1">Alternate Number</label>
+              <input
+                type="text"
+                value={altNumber}
+                onChange={(e) => setAltNumber(e.target.value)}
+                className="w-full rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+              />
+            </div>
           </div>
 
           {contactType === 'supplier' && brands.length > 0 ? (
