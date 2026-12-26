@@ -28,6 +28,7 @@ class Purchase extends TenantModel
         return [
             'expected_quantity' => 'integer',
             'received_quantity' => 'integer',
+            'items_json' => 'array',
         ];
     }
 
