@@ -155,7 +155,7 @@ export default function StorePurchases() {
                 : 'border border-white/80 bg-white/70 text-ink-dark hover:bg-white'
             }`}
           >
-            {t === 'purchase' ? 'Purchase' : t === 'list' ? 'Purchase List' : 'Purchase Confirm'}
+            {t === 'purchase' ? 'Purchase' : t === 'list' ? 'Pending/Rejected List' : 'Purchase Confirm'}
           </button>
         ))}
       </div>
@@ -332,20 +332,26 @@ export default function StorePurchases() {
             <thead className="border-b border-silver-muted/60 text-text-muted">
               <tr>
                 <th className="pb-2 pr-4">Invoice No</th>
-                <th className="pb-2 pr-4">Supplier</th>
                 <th className="pb-2 pr-4">Status</th>
-                <th className="pb-2">Total Cost</th>
+                <th className="pb-2 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-silver-muted/40">
               {purchases
-                .filter((p) => (tab === 'confirm' ? p.status === 'pending' : true))
+                .filter((p) => (tab === 'confirm' ? p.status === 'pending' : p.status === 'pending' || p.status === 'rejected' || !p.status))
                 .map((p) => (
                   <tr key={p.id}>
                     <td className="py-2.5 pr-4 font-medium text-ink-dark">{p.invoice_no || p.id}</td>
-                    <td className="py-2.5 pr-4 text-text-muted">{p.supplier_name || '—'}</td>
                     <td className="py-2.5 pr-4 text-brand-deep font-semibold">{p.status || 'pending'}</td>
-                    <td className="py-2.5 text-ink-dark">{p.total_cost ?? '0.00'}</td>
+                    <td className="py-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setToast(`Viewing Invoice ${p.invoice_no || p.id} (${p.status || 'pending'})`)}
+                        className="rounded-lg bg-brand-primary/10 px-3 py-1 text-xs font-semibold text-brand-deep hover:bg-brand-primary/20"
+                      >
+                        View
+                      </button>
+                    </td>
                   </tr>
                 ))}
             </tbody>

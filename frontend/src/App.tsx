@@ -11,6 +11,7 @@ import StoreCategories from './pages/StoreCategories'
 import StoreBrands from './pages/StoreBrands'
 import StoreWarranties from './pages/StoreWarranties'
 import StorePurchases from './pages/StorePurchases'
+import ConfirmStorePurchase from './pages/ConfirmStorePurchase'
 import StorePayments from './pages/StorePayments'
 import StoreInvoices from './pages/StoreInvoices'
 import AppShell from './components/AppShell'
@@ -47,7 +48,7 @@ export default function App() {
         } />
         <Route path="/confirm-purchases" element={
           <PrivateRoute>
-            <StorePurchases />
+            <ConfirmStorePurchase />
           </PrivateRoute>
         } />
         <Route path="/settings" element={
