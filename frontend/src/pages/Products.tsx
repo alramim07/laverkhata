@@ -31,6 +31,7 @@ export default function Products() {
   const [newSku, setNewSku] = useState('')
   const [newPrice, setNewPrice] = useState('')
   const [newCost, setNewCost] = useState('')
+  const [deleteTarget, setDeleteTarget] = useState<ProductItem | null>(null)
   const [message, setMessage] = useState<string | null>(null)
 
   useEffect(() => {
@@ -115,9 +116,10 @@ export default function Products() {
     }
   }
 
-  async function handleDeleteProduct(id: string) {
-    if (!isOwner) return
-    if (!window.confirm('Are you sure you want to delete this product?')) return
+  async function confirmDeleteProduct() {
+    if (!isOwner || !deleteTarget) return
+    const id = deleteTarget.id
+    setDeleteTarget(null)
     try {
       await api(`/api/v1/products/${id}`, { method: 'DELETE' })
       setProducts((prev) => prev.filter((p) => p.id !== id))
@@ -308,7 +310,7 @@ export default function Products() {
                       <td className="py-3 text-right">
                         <button
                           type="button"
-                          onClick={() => void handleDeleteProduct(item.id)}
+                          onClick={() => setDeleteTarget(item)}
                           className="rounded-lg bg-accent-coral/10 px-3 py-1 text-xs font-semibold text-accent-coral hover:bg-accent-coral/20"
                         >
                           Delete
@@ -322,6 +324,33 @@ export default function Products() {
           </div>
         )}
       </section>
+
+      {deleteTarget ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-dark/40 backdrop-blur-sm p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-white/80 bg-white/90 backdrop-blur-xl p-6 shadow-2xl space-y-4">
+            <h3 className="text-lg font-bold text-ink-dark">Confirm Delete</h3>
+            <p className="text-sm text-text-muted">
+              Are you sure you want to delete <strong className="text-ink-dark">{deleteTarget.name}</strong>?
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-xl border border-silver-muted bg-white px-4 py-2 text-sm font-medium text-ink-dark hover:bg-background-alt"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmDeleteProduct()}
+                className="rounded-xl bg-accent-coral px-5 py-2 text-sm font-semibold text-white shadow-sm hover:opacity-95"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }
