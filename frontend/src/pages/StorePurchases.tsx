@@ -374,7 +374,7 @@ export default function StorePurchases() {
 
       {viewPurchase ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-dark/40 backdrop-blur-sm p-4">
-          <div className="w-full max-w-xl rounded-2xl border border-white/80 bg-white/95 backdrop-blur-xl p-6 shadow-2xl space-y-4">
+          <div className="w-full max-w-4xl rounded-2xl border border-white/80 bg-white/95 backdrop-blur-xl p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-bold text-ink-dark">
