@@ -45,6 +45,11 @@ export default function App() {
             <Products />
           </PrivateRoute>
         } />
+        <Route path="/confirm-purchases" element={
+          <PrivateRoute>
+            <StorePurchases />
+          </PrivateRoute>
+        } />
         <Route path="/settings" element={
           <PrivateRoute>
             <Settings />

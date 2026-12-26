@@ -42,7 +42,6 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
     { to: `${base}/brands`, label: 'Brands' },
     { to: `${base}/warranties`, label: 'Warranties' },
     { to: `${base}/purchases`, label: 'Stock Purchase' },
-    { to: `${base}/purchases?tab=confirm`, label: 'Confirm Store Purchase' },
     { to: `${base}/payments`, label: 'Payment Options' },
     { to: `${base}/invoices`, label: 'Invoice' },
   ]
