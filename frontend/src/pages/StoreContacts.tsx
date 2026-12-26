@@ -72,13 +72,6 @@ export default function StoreContacts() {
 
   function handleMobileChange(val: string) {
     setMobile(val)
-    if (contactType === 'customer') {
-      const found = customers.find((c) => c.mobile === val.trim())
-      if (found) {
-        setName(found.name)
-        setPrefix(found.prefix ?? '')
-      }
-    }
   }
 
   const total = Math.max(0, qty * price * (1 - discountPct / 100)).toFixed(2)
@@ -190,7 +183,7 @@ export default function StoreContacts() {
             </div>
           </div>
 
-          {contactType === 'supplier' && brands.length > 0 ? (
+          {brands.length > 0 ? (
             <div>
               <label className="block text-xs font-medium text-text-muted mb-2">Brands</label>
               <div className="flex flex-wrap gap-3">
