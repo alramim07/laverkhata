@@ -7,18 +7,21 @@ interface PaymentAccount {
   name: string
   account_no?: string
   type?: string
-  remarks?: string
 }
 
 export default function StorePayments() {
   const { storeSlug } = useParams<{ storeSlug: string }>()
   const [storeId, setStoreId] = useState('')
   const [items, setItems] = useState<PaymentAccount[]>([])
-  const [editingId, setEditingId] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [accountNo, setAccountNo] = useState('')
   const [type, setType] = useState('bank')
-  const [remarks, setRemarks] = useState('')
+
+  // Edit modal state
+  const [editingItem, setEditingItem] = useState<PaymentAccount | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editAccountNo, setEditAccountNo] = useState('')
+  const [editType, setEditType] = useState('bank')
 
   useEffect(() => {
     void (async () => {
@@ -34,37 +37,33 @@ export default function StorePayments() {
     e.preventDefault()
     if (!storeId || !name.trim()) return
 
-    if (editingId) {
-      setItems((prev) =>
-        prev.map((p) =>
-          p.id === editingId
-            ? { ...p, name: name.trim(), account_no: accountNo, type, remarks }
-            : p,
-        ),
-      )
-      setEditingId(null)
-      setName('')
-      setAccountNo('')
-      setRemarks('')
-      return
-    }
-
     const created = await api<PaymentAccount>('/api/v1/payment-accounts', {
       method: 'POST',
-      body: JSON.stringify({ store_id: storeId, name: name.trim(), account_no: accountNo, type, remarks }),
+      body: JSON.stringify({ store_id: storeId, name: name.trim(), account_no: accountNo, type }),
     })
     setItems((prev) => [...prev, created])
     setName('')
     setAccountNo('')
-    setRemarks('')
   }
 
-  function handleEdit(p: PaymentAccount) {
-    setEditingId(p.id)
-    setName(p.name)
-    setAccountNo(p.account_no ?? '')
-    setType(p.type ?? 'bank')
-    setRemarks(p.remarks ?? '')
+  function openEditModal(p: PaymentAccount) {
+    setEditingItem(p)
+    setEditName(p.name)
+    setEditAccountNo(p.account_no ?? '')
+    setEditType(p.type === 'mfs' ? 'mfs' : 'bank')
+  }
+
+  function handleSaveEdit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!editingItem || !editName.trim()) return
+    setItems((prev) =>
+      prev.map((p) =>
+        p.id === editingItem.id
+          ? { ...p, name: editName.trim(), account_no: editAccountNo, type: editType }
+          : p,
+      ),
+    )
+    setEditingItem(null)
   }
 
   async function handleRemove(id: string) {
@@ -114,7 +113,7 @@ export default function StorePayments() {
           type="submit"
           className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand"
         >
-          {editingId ? 'Update Option' : '+ Add Option'}
+          + Add Option
         </button>
       </form>
 
@@ -125,7 +124,6 @@ export default function StorePayments() {
               <th className="pb-2 pr-4">Name</th>
               <th className="pb-2 pr-4">Account No</th>
               <th className="pb-2 pr-4">Type</th>
-              <th className="pb-2 pr-4">Remarks</th>
               <th className="pb-2 text-right">Action</th>
             </tr>
           </thead>
@@ -135,11 +133,10 @@ export default function StorePayments() {
                 <td className="py-2.5 pr-4 font-medium text-ink-dark">{p.name}</td>
                 <td className="py-2.5 pr-4 text-text-muted">{p.account_no || '—'}</td>
                 <td className="py-2.5 pr-4 text-text-muted">{p.type || '—'}</td>
-                <td className="py-2.5 pr-4 text-text-muted">{p.remarks || '—'}</td>
                 <td className="py-2.5 text-right space-x-2">
                   <button
                     type="button"
-                    onClick={() => handleEdit(p)}
+                    onClick={() => openEditModal(p)}
                     className="rounded-lg bg-brand-primary/10 px-3 py-1 text-xs font-semibold text-brand-deep hover:bg-brand-primary/20"
                   >
                     Edit
@@ -157,6 +154,66 @@ export default function StorePayments() {
           </tbody>
         </table>
       </section>
+
+      {editingItem ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-dark/40 backdrop-blur-sm p-4">
+          <form
+            onSubmit={handleSaveEdit}
+            className="w-full max-w-md rounded-2xl border border-white/80 bg-white/90 backdrop-blur-xl p-6 shadow-2xl space-y-4"
+          >
+            <h2 className="text-lg font-bold text-ink-dark">Edit Payment Option</h2>
+
+            <div>
+              <label className="block text-xs font-medium text-text-muted mb-1">Name</label>
+              <input
+                type="text"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                required
+                className="w-full rounded-xl border bg-white px-3 py-2.5 text-sm text-ink-dark"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-text-muted mb-1">Account No</label>
+              <input
+                type="text"
+                value={editAccountNo}
+                onChange={(e) => setEditAccountNo(e.target.value)}
+                className="w-full rounded-xl border bg-white px-3 py-2.5 text-sm text-ink-dark"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-text-muted mb-1">Type</label>
+              <select
+                value={editType}
+                onChange={(e) => setEditType(e.target.value)}
+                className="w-full rounded-xl border bg-white px-3 py-2.5 text-sm text-ink-dark"
+              >
+                <option value="bank">Bank</option>
+                <option value="mfs">Mobile Banking</option>
+              </select>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingItem(null)}
+                className="rounded-xl border border-silver-muted bg-white px-4 py-2 text-sm font-medium text-ink-dark hover:bg-background-alt"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2 text-sm font-semibold text-white shadow-brand"
+              >
+                Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
     </div>
   )
 }
