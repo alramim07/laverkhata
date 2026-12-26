@@ -27,11 +27,12 @@ interface DraftRow {
 
 export default function StorePurchases() {
   const { storeSlug } = useParams<{ storeSlug: string }>()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [storeId, setStoreId] = useState('')
-  const [tab, setTab] = useState<'purchase' | 'list' | 'confirm'>(() =>
-    searchParams.get('tab') === 'confirm' ? 'confirm' : 'purchase',
-  )
+  const [tab, setTab] = useState<'purchase' | 'list' | 'confirm'>(() => {
+    const t = searchParams.get('tab')
+    return t === 'list' || t === 'confirm' ? t : 'purchase'
+  })
   const [purchases, setPurchases] = useState<PurchaseItem[]>([])
   const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([])
 
@@ -152,7 +153,10 @@ export default function StorePurchases() {
           <button
             key={t}
             type="button"
-            onClick={() => setTab(t)}
+            onClick={() => {
+              setTab(t)
+              setSearchParams({ tab: t })
+            }}
             className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
               tab === t
                 ? 'bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] text-white shadow-brand'
@@ -331,7 +335,11 @@ export default function StorePurchases() {
             </thead>
             <tbody className="divide-y divide-silver-muted/40">
               {purchases
-                .filter((p) => (tab === 'confirm' ? p.status === 'pending' : p.status === 'pending' || p.status === 'rejected' || !p.status))
+                .filter((p) =>
+                  tab === 'confirm'
+                    ? p.status === 'pending' || p.status === 'draft' || p.status === 'submitted'
+                    : p.status !== 'approved',
+                )
                 .map((p) => (
                   <tr key={p.id}>
                     <td className="py-2.5 pr-4 font-medium text-ink-dark">{p.invoice_no || p.id}</td>
