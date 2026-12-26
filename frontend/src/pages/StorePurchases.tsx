@@ -354,11 +354,7 @@ export default function StorePurchases() {
             </thead>
             <tbody className="divide-y divide-silver-muted/40">
               {purchases
-                .filter((p) =>
-                  tab === 'confirm'
-                    ? p.status === 'pending' || p.status === 'draft' || p.status === 'submitted'
-                    : p.status !== 'approved',
-                )
+                .filter((p) => (tab === 'confirm' ? p.status === 'approved' : p.status !== 'approved'))
                 .map((p) => (
                   <tr key={p.id}>
                     <td className="py-2.5 pr-4 font-medium text-ink-dark">{p.invoice_no || p.id}</td>
