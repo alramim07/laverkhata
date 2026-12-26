@@ -81,6 +81,14 @@ final class ProductController extends Controller
         return response()->json($this->barcodeResolver->resolve($validated['code'], $store));
     }
 
+    public function destroy(Product $product): JsonResponse
+    {
+        $this->authorize('delete', $product);
+        $product->delete();
+
+        return response()->json(['message' => 'Product deleted.']);
+    }
+
     /**
      * @return array<string, mixed>
      */
