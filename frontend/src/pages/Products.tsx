@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, getToken, type OwnerSummary } from '../api/client'
+import { api, type OwnerSummary } from '../api/client'
 
 interface ProductItem {
   id: string
@@ -37,10 +37,6 @@ export default function Products() {
   const [newSku, setNewSku] = useState('')
   const [newPrice, setNewPrice] = useState('')
   const [newCost, setNewCost] = useState('')
-
-  // CSV Import/Export
-  const [file, setFile] = useState<File | null>(null)
-  const [result, setResult] = useState<ImportResult | null>(null)
   const [message, setMessage] = useState<string | null>(null)
 
   useEffect(() => {
@@ -123,58 +119,6 @@ export default function Products() {
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Could not create product.')
     }
-  }
-
-  async function handleImport() {
-    if (!isOwner) return
-    if (!file || !storeId) {
-      setMessage('Store and CSV file are required.')
-      return
-    }
-
-    const body = new FormData()
-    body.append('store_id', storeId)
-    body.append('file', file)
-
-    const headers = new Headers({ Accept: 'application/json' })
-    const token = getToken()
-    if (token) headers.set('Authorization', `Bearer ${token}`)
-
-    const response = await fetch('/api/v1/products/import', { method: 'POST', headers, body })
-    const data = (await response.json()) as ImportResult & { message?: string }
-    if (!response.ok) {
-      setMessage(data.message || 'Import failed.')
-      return
-    }
-
-    setResult(data)
-    setMessage('Import completed.')
-    await loadProducts(storeId)
-  }
-
-  async function handleExport() {
-    if (!storeId) {
-      setMessage('Store is required.')
-      return
-    }
-
-    const headers = new Headers()
-    const token = getToken()
-    if (token) headers.set('Authorization', `Bearer ${token}`)
-
-    const response = await fetch(`/api/v1/products/export?store_id=${encodeURIComponent(storeId)}`, { headers })
-    if (!response.ok) {
-      setMessage('Export failed.')
-      return
-    }
-
-    const blob = await response.blob()
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'products.csv'
-    link.click()
-    URL.revokeObjectURL(url)
   }
 
   async function handleDeleteProduct(id: string) {
