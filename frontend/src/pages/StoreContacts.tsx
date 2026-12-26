@@ -27,17 +27,6 @@ export default function StoreContacts() {
   })
 
   useEffect(() => {
-    if (!brandDropdownOpen) return
-    const onMouseDown = (e: MouseEvent) => {
-      if (brandDropdownRef.current && !brandDropdownRef.current.contains(e.target as Node)) {
-        setBrandDropdownOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', onMouseDown)
-    return () => document.removeEventListener('mousedown', onMouseDown)
-  }, [brandDropdownOpen])
-
-  useEffect(() => {
     const t = searchParams.get('tab')
     if (t === 'customers' || t === 'suppliers' || t === 'add') {
       setTab(t)
@@ -52,6 +41,17 @@ export default function StoreContacts() {
   const [brandDropdownOpen, setBrandDropdownOpen] = useState(false)
   const [brandSearch, setBrandSearch] = useState('')
   const brandDropdownRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!brandDropdownOpen) return
+    const onMouseDown = (e: MouseEvent) => {
+      if (brandDropdownRef.current && !brandDropdownRef.current.contains(e.target as Node)) {
+        setBrandDropdownOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onMouseDown)
+    return () => document.removeEventListener('mousedown', onMouseDown)
+  }, [brandDropdownOpen])
 
   // Customer quick-sale fields
   const [productCode, setProductCode] = useState('')
