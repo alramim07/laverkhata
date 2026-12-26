@@ -55,12 +55,17 @@ final class PurchaseController extends Controller
             'store_id' => ['required', 'string'],
             'supplier_name' => ['required', 'string', 'max:255'],
             'expected_quantity' => ['nullable', 'integer', 'min:0'],
+            'invoice_no' => ['nullable', 'string', 'max:255'],
         ]);
 
         [$owner, $store] = $this->resolveOwnedStore($request, $validated['store_id']);
         TenantContext::set($store);
 
         $purchase = $this->createDraft->handle($owner, $store, $validated);
+        if (! empty($validated['invoice_no'])) {
+            $purchase->invoice_no = $validated['invoice_no'];
+            $purchase->save();
+        }
 
         return response()->json(['data' => $this->payload($purchase)], 201);
     }
@@ -210,6 +215,7 @@ final class PurchaseController extends Controller
     {
         return [
             'id' => $purchase->id,
+            'invoice_no' => $purchase->invoice_no,
             'store_id' => $purchase->store_id,
             'supplier_name' => $purchase->supplier_name,
             'status' => $purchase->status,
