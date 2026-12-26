@@ -87,7 +87,7 @@ export default function StoreContacts() {
     }
     const endpoint = contactType === 'supplier' ? '/api/v1/suppliers' : '/api/v1/customers'
     try {
-      await api(endpoint, {
+      const created = await api<ContactItem>('/api/v1/suppliers', {
         method: 'POST',
         body: JSON.stringify({
           store_id: storeId,
@@ -95,10 +95,22 @@ export default function StoreContacts() {
           name: name.trim(),
           mobile: mobile.trim(),
           alternate_number: altNumber.trim() || undefined,
-          brands: contactType === 'supplier' ? selectedBrands : undefined,
+          brands: selectedBrands,
         }),
       })
-      setToast(`${contactType === 'supplier' ? 'Supplier' : 'Customer'} saved.`)
+      setSuppliers((prev) => [
+        ...prev,
+        created?.id
+          ? created
+          : {
+              id: String(Date.now()),
+              prefix: prefix.trim(),
+              name: name.trim(),
+              mobile: mobile.trim(),
+              alternate_number: altNumber.trim(),
+            },
+      ])
+      setToast('Supplier saved.')
       setName('')
       setMobile('')
       setAltNumber('')
