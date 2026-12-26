@@ -108,9 +108,9 @@ export default function Products() {
           category_id: newCategoryId || undefined,
           brand_id: newBrandId || undefined,
           name: newName.trim(),
-          sku: newSku.trim() || undefined,
-          selling_price: newPrice ? Number(newPrice) : 0,
-          cost_price: newCost ? Number(newCost) : 0,
+          barcode: newSku.trim() || undefined,
+          purchase_price: newCost ? Number(newCost) : 0,
+          sale_price: newPrice ? Number(newPrice) : 0,
         }),
       })
       setNewName('')
