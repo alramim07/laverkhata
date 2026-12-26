@@ -64,7 +64,7 @@ export default function StoreInvoices() {
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">9. Invoice</p>
+        <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">Invoice</p>
         <h1 className="mt-1 text-3xl font-bold text-ink-dark">POS Billing & Invoices</h1>
       </div>
 
@@ -84,7 +84,7 @@ export default function StoreInvoices() {
               : 'border border-white/80 bg-white/70 text-ink-dark hover:bg-white'
           }`}
         >
-          9.1 Create Invoice
+          Create Invoice
         </button>
         <button
           type="button"
@@ -95,7 +95,7 @@ export default function StoreInvoices() {
               : 'border border-white/80 bg-white/70 text-ink-dark hover:bg-white'
           }`}
         >
-          9.2 Invoice List
+          Invoice List
         </button>
       </div>
 

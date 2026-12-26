@@ -38,7 +38,7 @@ export default function StoreCategories() {
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">4. Categories</p>
+        <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">Categories</p>
         <h1 className="mt-1 text-3xl font-bold text-ink-dark">Product Categories</h1>
       </div>
 

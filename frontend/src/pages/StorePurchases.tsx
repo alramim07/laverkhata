@@ -67,7 +67,7 @@ export default function StorePurchases() {
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">7. Stock Purchase History</p>
+        <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">Stock Purchase History</p>
         <h1 className="mt-1 text-3xl font-bold text-ink-dark">Purchases & Approvals</h1>
       </div>
 

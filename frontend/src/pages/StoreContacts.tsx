@@ -104,7 +104,7 @@ export default function StoreContacts() {
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">2. Contacts</p>
+        <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">Contacts</p>
         <h1 className="mt-1 text-3xl font-bold text-ink-dark">Suppliers & Customers</h1>
       </div>
 
@@ -126,7 +126,7 @@ export default function StoreContacts() {
                 : 'border border-white/80 bg-white/70 text-ink-dark hover:bg-white'
             }`}
           >
-            {t === 'add' ? '2.1 Add Contact' : t === 'suppliers' ? '2.2 Supplier List' : '2.3 Customer List'}
+            {t === 'add' ? 'Add Contact' : t === 'suppliers' ? 'Supplier List' : 'Customer List'}
           </button>
         ))}
       </div>

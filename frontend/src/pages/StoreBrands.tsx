@@ -39,7 +39,7 @@ export default function StoreBrands() {
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">5. Brands</p>
+        <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">Brands</p>
         <h1 className="mt-1 text-3xl font-bold text-ink-dark">Product Brands</h1>
       </div>
 

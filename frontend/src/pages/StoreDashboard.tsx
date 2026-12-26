@@ -129,7 +129,7 @@ export default function StoreDashboard() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">
-            1. Store Dashboard
+            Store Dashboard
           </p>
           <h1 className="mt-1 text-3xl font-bold text-ink-dark">
             {data.store?.name || storeSlug || 'Store Overview'}

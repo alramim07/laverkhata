@@ -35,15 +35,15 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
 
   const base = `/${storeSlug || 'store'}`
   const navItems = [
-    { to: `${base}/dashboard`, label: '1. Dashboard' },
-    { to: `${base}/contacts`, label: '2. Contacts' },
-    { to: `${base}/products`, label: '3. Products' },
-    { to: `${base}/categories`, label: '4. Categories' },
-    { to: `${base}/brands`, label: '5. Brands' },
-    { to: `${base}/warranties`, label: '6. Warranties' },
-    { to: `${base}/purchases`, label: '7. Stock Purchase History' },
-    { to: `${base}/payments`, label: '8. Payment Options' },
-    { to: `${base}/invoices`, label: '9. Invoice' },
+    { to: `${base}/dashboard`, label: 'Dashboard' },
+    { to: `${base}/contacts`, label: 'Contacts' },
+    { to: `${base}/products`, label: 'Products' },
+    { to: `${base}/categories`, label: 'Categories' },
+    { to: `${base}/brands`, label: 'Brands' },
+    { to: `${base}/warranties`, label: 'Warranties' },
+    { to: `${base}/purchases`, label: 'Stock Purchase History' },
+    { to: `${base}/payments`, label: 'Payment Options' },
+    { to: `${base}/invoices`, label: 'Invoice' },
   ]
 
   const sidebarContent = (

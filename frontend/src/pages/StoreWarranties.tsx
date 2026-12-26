@@ -30,7 +30,7 @@ export default function StoreWarranties() {
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">6. Warranties</p>
+        <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">Warranties</p>
         <h1 className="mt-1 text-3xl font-bold text-ink-dark">Warranty Tracking</h1>
       </div>
 
