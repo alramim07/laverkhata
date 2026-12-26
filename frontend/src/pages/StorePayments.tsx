@@ -14,6 +14,7 @@ export default function StorePayments() {
   const { storeSlug } = useParams<{ storeSlug: string }>()
   const [storeId, setStoreId] = useState('')
   const [items, setItems] = useState<PaymentAccount[]>([])
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [accountNo, setAccountNo] = useState('')
   const [type, setType] = useState('bank')
@@ -32,6 +33,22 @@ export default function StorePayments() {
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault()
     if (!storeId || !name.trim()) return
+
+    if (editingId) {
+      setItems((prev) =>
+        prev.map((p) =>
+          p.id === editingId
+            ? { ...p, name: name.trim(), account_no: accountNo, type, remarks }
+            : p,
+        ),
+      )
+      setEditingId(null)
+      setName('')
+      setAccountNo('')
+      setRemarks('')
+      return
+    }
+
     const created = await api<PaymentAccount>('/api/v1/payment-accounts', {
       method: 'POST',
       body: JSON.stringify({ store_id: storeId, name: name.trim(), account_no: accountNo, type, remarks }),
@@ -40,6 +57,14 @@ export default function StorePayments() {
     setName('')
     setAccountNo('')
     setRemarks('')
+  }
+
+  function handleEdit(p: PaymentAccount) {
+    setEditingId(p.id)
+    setName(p.name)
+    setAccountNo(p.account_no ?? '')
+    setType(p.type ?? 'bank')
+    setRemarks(p.remarks ?? '')
   }
 
   async function handleRemove(id: string) {
@@ -89,7 +114,7 @@ export default function StorePayments() {
           type="submit"
           className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand"
         >
-          + Add Option
+          {editingId ? 'Update Option' : '+ Add Option'}
         </button>
       </form>
 
@@ -111,7 +136,14 @@ export default function StorePayments() {
                 <td className="py-2.5 pr-4 text-text-muted">{p.account_no || '—'}</td>
                 <td className="py-2.5 pr-4 text-text-muted">{p.type || '—'}</td>
                 <td className="py-2.5 pr-4 text-text-muted">{p.remarks || '—'}</td>
-                <td className="py-2.5 text-right">
+                <td className="py-2.5 text-right space-x-2">
+                  <button
+                    type="button"
+                    onClick={() => handleEdit(p)}
+                    className="rounded-lg bg-brand-primary/10 px-3 py-1 text-xs font-semibold text-brand-deep hover:bg-brand-primary/20"
+                  >
+                    Edit
+                  </button>
                   <button
                     type="button"
                     onClick={() => void handleRemove(p.id)}
