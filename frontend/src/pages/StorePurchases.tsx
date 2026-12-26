@@ -111,7 +111,7 @@ export default function StorePurchases() {
     const totalQty = draftRows.length > 0 ? draftRows.reduce((sum, r) => sum + r.qty, 0) : qty
 
     try {
-      await api('/api/v1/purchases', {
+      const res = await api<{ data?: PurchaseItem } | PurchaseItem>('/api/v1/purchases', {
         method: 'POST',
         body: JSON.stringify({
           store_id: storeId,
@@ -122,6 +122,10 @@ export default function StorePurchases() {
           items: draftRows,
         }),
       })
+      const created = 'data' in res && res.data ? res.data : (res as PurchaseItem)
+      if (created?.id) {
+        setPurchases((prev) => [created, ...prev])
+      }
       setToast(`${storeSlug || 'Store'} add ${totalQty} Product/Products (sent for Super Admin approval).`)
       setDraftRows([])
       setInvNo('')

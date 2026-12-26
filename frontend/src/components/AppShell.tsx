@@ -48,6 +48,7 @@ export default function AppShell({ children }: AppShellProps) {
   const navigate = useNavigate()
   const [now, setNow] = useState(() => new Date())
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [notifOpen, setNotifOpen] = useState(false)
   const [branding, setBranding] = useState<StoredBranding>(() => readBranding())
 
   useEffect(() => {
@@ -230,6 +231,26 @@ export default function AppShell({ children }: AppShellProps) {
               </div>
 
               <div className="flex items-center gap-4">
+                {/* Notification Bell */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setNotifOpen((o) => !o)}
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-white/80 bg-white/70 text-brand-deep shadow-sm hover:bg-white transition"
+                    aria-label="Notifications"
+                  >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+                    </svg>
+                  </button>
+                  {notifOpen ? (
+                    <div className="absolute right-0 mt-2 w-72 rounded-2xl border border-white/80 bg-white/95 backdrop-blur-xl p-4 shadow-xl z-50">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary mb-2">Notifications</p>
+                      <p className="text-xs text-text-muted">No new notifications.</p>
+                    </div>
+                  ) : null}
+                </div>
+
                 {/* Date & Time Pill */}
                 <div className="flex items-center gap-3 rounded-2xl border border-white/80 bg-white/65 px-4 py-2 shadow-sm backdrop-blur-md">
                   <div className="text-right">
