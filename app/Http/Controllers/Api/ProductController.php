@@ -84,7 +84,7 @@ final class ProductController extends Controller
     public function destroy(Request $request, string $product): JsonResponse
     {
         $store = $this->resolveOwnedStore($request);
-        $item = Product::query()->where('store_id', $store->id)->findOrFail($product);
+        $item = Product::query()->withoutGlobalScopes()->where('store_id', $store->id)->findOrFail($product);
         $this->authorize('delete', $item);
         $item->delete();
 
