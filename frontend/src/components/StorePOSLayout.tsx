@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { NavLink, useNavigate, useParams } from 'react-router-dom'
+import { NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 
 interface StorePOSLayoutProps {
   children: ReactNode
@@ -15,7 +15,10 @@ function formatDate(date: Date) {
 
 export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
   const { storeSlug } = useParams<{ storeSlug: string }>()
+  const location = useLocation()
   const navigate = useNavigate()
+  const currentTab = new URLSearchParams(location.search).get('tab')
+  const isContactsPage = location.pathname.endsWith('/contacts')
   const [now, setNow] = useState(() => new Date())
   const [mobileOpen, setMobileOpen] = useState(false)
   const [contactsOpen, setContactsOpen] = useState(true)
@@ -90,7 +93,12 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
                 <NavLink
                   to={`${base}/contacts?tab=customers`}
                   onClick={() => setMobileOpen(false)}
-                  className="block rounded-lg px-3 py-1.5 text-xs font-medium text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep"
+                  className={[
+                    'block rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
+                    isContactsPage && currentTab === 'customers'
+                      ? 'bg-gradient-to-r from-[#1689D8] to-[#52B6F2] text-white shadow-brand'
+                      : 'text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep',
+                  ].join(' ')}
                 >
                   Customer List
                 </NavLink>
@@ -98,7 +106,12 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
                   <NavLink
                     to={`${base}/contacts?tab=add`}
                     onClick={() => setMobileOpen(false)}
-                    className="block rounded-lg px-3 py-1.5 text-xs font-medium text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep"
+                    className={[
+                      'block rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
+                      isContactsPage && currentTab !== 'customers'
+                        ? 'bg-gradient-to-r from-[#1689D8] to-[#52B6F2] text-white shadow-brand'
+                        : 'text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep',
+                    ].join(' ')}
                   >
                     Suppliers
                   </NavLink>

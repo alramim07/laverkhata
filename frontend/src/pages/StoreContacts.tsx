@@ -119,22 +119,24 @@ export default function StoreContacts() {
         </div>
       ) : null}
 
-      <div className="flex flex-wrap gap-2">
-        {(['add', ...(isManager ? [] : (['suppliers'] as const)), 'customers'] as const).map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setTab(t)}
-            className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
-              tab === t
-                ? 'bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] text-white shadow-brand'
-                : 'border border-white/80 bg-white/70 text-ink-dark hover:bg-white'
-            }`}
-          >
-            {t === 'add' ? 'Add Contact' : t === 'suppliers' ? 'Supplier List' : 'Customer List'}
-          </button>
-        ))}
-      </div>
+      {tab !== 'customers' ? (
+        <div className="flex flex-wrap gap-2">
+          {(['add', ...(isManager ? [] : (['suppliers'] as const))] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTab(t)}
+              className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                tab === t
+                  ? 'bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] text-white shadow-brand'
+                  : 'border border-white/80 bg-white/70 text-ink-dark hover:bg-white'
+              }`}
+            >
+              {t === 'add' ? 'Add Supplier' : 'Supplier List'}
+            </button>
+          ))}
+        </div>
+      ) : null}
 
       {tab === 'add' ? (
         <form
@@ -260,7 +262,7 @@ export default function StoreContacts() {
             type="submit"
             className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand"
           >
-            Save Contact
+            Save Supplier
           </button>
         </form>
       ) : (
