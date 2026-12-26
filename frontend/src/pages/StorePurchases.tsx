@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { api, resolveStoreId } from '../api/client'
 
 interface PurchaseItem {
@@ -8,55 +8,121 @@ interface PurchaseItem {
   supplier_name?: string
   status?: string
   total_cost?: string | number
+  expected_quantity?: number
   created_at?: string
+}
+
+interface DraftRow {
+  id: string
+  supplierName: string
+  invNo: string
+  invDate: string
+  productName: string
+  color: string
+  imei: string
+  qty: number
+  cost: string
+  sale: string
 }
 
 export default function StorePurchases() {
   const { storeSlug } = useParams<{ storeSlug: string }>()
+  const [searchParams] = useSearchParams()
   const [storeId, setStoreId] = useState('')
-  const [tab, setTab] = useState<'purchase' | 'list' | 'confirm'>('purchase')
+  const [tab, setTab] = useState<'purchase' | 'list' | 'confirm'>(() =>
+    searchParams.get('tab') === 'confirm' ? 'confirm' : 'purchase',
+  )
   const [purchases, setPurchases] = useState<PurchaseItem[]>([])
+  const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([])
 
-  // Purchase form
+  // Purchase form fields
+  const [supplierName, setSupplierName] = useState('')
   const [invNo, setInvNo] = useState('')
   const [invDate, setInvDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [productName, setProductName] = useState('')
+  const [color, setColor] = useState('')
   const [imei, setImei] = useState('')
   const [costPrice, setCostPrice] = useState('')
   const [salePrice, setSalePrice] = useState('')
   const [qty, setQty] = useState(1)
-  const [draftRows, setDraftRows] = useState<Array<{ imei: string; qty: number; cost: string; sale: string }>>([])
+  const [draftRows, setDraftRows] = useState<DraftRow[]>([])
   const [toast, setToast] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (searchParams.get('tab') === 'confirm') {
+      setTab('confirm')
+    }
+  }, [searchParams])
 
   useEffect(() => {
     void (async () => {
       const targetId = await resolveStoreId(storeSlug)
       if (!targetId) return
       setStoreId(targetId)
-      const res = await api<{ data?: PurchaseItem[] } | PurchaseItem[]>(`/api/v1/purchases?store_id=${targetId}`).catch(() => [])
-      setPurchases(Array.isArray(res) ? res : (res.data ?? []))
+      const [purRes, supRes] = await Promise.all([
+        api<{ data?: PurchaseItem[] } | PurchaseItem[]>(`/api/v1/purchases?store_id=${targetId}`).catch(() => []),
+        api<{ data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>>(`/api/v1/suppliers?store_id=${targetId}`).catch(() => []),
+      ])
+      setPurchases(Array.isArray(purRes) ? purRes : (purRes.data ?? []))
+      const supList = Array.isArray(supRes) ? supRes : (supRes.data ?? [])
+      setSuppliers(supList)
+      if (supList.length > 0 && !supplierName) {
+        setSupplierName(supList[0].name)
+      }
     })()
   }, [storeSlug])
 
   function addRow() {
-    if (!imei.trim()) return
-    setDraftRows((prev) => [...prev, { imei: imei.trim(), qty, cost: costPrice, sale: salePrice }])
+    if (!supplierName.trim() || !invNo.trim() || !productName.trim()) {
+      setToast('Supplier Name, Invoice No, and Product/Model are required.')
+      return
+    }
+    setDraftRows((prev) => [
+      ...prev,
+      {
+        id: String(Date.now() + Math.random()),
+        supplierName: supplierName.trim(),
+        invNo: invNo.trim(),
+        invDate,
+        productName: productName.trim(),
+        color: color.trim(),
+        imei: imei.trim(),
+        qty,
+        cost: costPrice || '0',
+        sale: salePrice || '0',
+      },
+    ])
+    setProductName('')
+    setColor('')
     setImei('')
+    setCostPrice('')
+    setSalePrice('')
+    setQty(1)
   }
 
   async function savePurchase(e: React.FormEvent) {
     e.preventDefault()
-    if (!storeId || !invNo.trim()) return
+    if (!storeId) return
+    const finalSupplier = supplierName.trim() || draftRows[0]?.supplierName || ''
+    if (!finalSupplier) {
+      setToast('Supplier Name is required.')
+      return
+    }
+    const totalQty = draftRows.length > 0 ? draftRows.reduce((sum, r) => sum + r.qty, 0) : qty
+
     try {
       await api('/api/v1/purchases', {
         method: 'POST',
         body: JSON.stringify({
           store_id: storeId,
-          invoice_no: invNo.trim(),
+          supplier_name: finalSupplier,
+          expected_quantity: totalQty,
+          invoice_no: invNo.trim() || undefined,
           invoice_date: invDate,
           items: draftRows,
         }),
       })
-      setToast('Purchase saved to pending list.')
+      setToast(`${storeSlug || 'Store'} add ${totalQty} Product/Products (sent for Super Admin approval).`)
       setDraftRows([])
       setInvNo('')
     } catch (err) {
@@ -67,7 +133,7 @@ export default function StorePurchases() {
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">Stock Purchase History</p>
+        <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">Stock Purchase</p>
         <h1 className="mt-1 text-3xl font-bold text-ink-dark">Purchases & Approvals</h1>
       </div>
 
@@ -95,78 +161,171 @@ export default function StorePurchases() {
       </div>
 
       {tab === 'purchase' ? (
-        <form
-          onSubmit={(e) => void savePurchase(e)}
-          className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4"
-        >
-          <div className="grid gap-4 sm:grid-cols-3">
-            <input
-              type="text"
-              value={invNo}
-              onChange={(e) => setInvNo(e.target.value)}
-              placeholder="Invoice No *"
-              required
-              className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
-            />
-            <input
-              type="date"
-              value={invDate}
-              onChange={(e) => setInvDate(e.target.value)}
-              className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
-            />
-            <input
-              type="number"
-              min={1}
-              value={qty}
-              onChange={(e) => setQty(Number(e.target.value))}
-              placeholder="Quantity"
-              className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
-            />
-            <input
-              type="text"
-              value={imei}
-              onChange={(e) => setImei(e.target.value)}
-              placeholder="IMEI / Barcode / SL Scan"
-              className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
-            />
-            <input
-              type="number"
-              value={costPrice}
-              onChange={(e) => setCostPrice(e.target.value)}
-              placeholder="Cost Price"
-              className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
-            />
-            <div className="flex gap-2">
+        <div className="space-y-6">
+          <form
+            onSubmit={(e) => void savePurchase(e)}
+            className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4"
+          >
+            <div className="grid gap-4 sm:grid-cols-3">
+              {suppliers.length > 0 ? (
+                <select
+                  value={supplierName}
+                  onChange={(e) => setSupplierName(e.target.value)}
+                  required
+                  className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+                >
+                  <option value="">Select Supplier *</option>
+                  {suppliers.map((s) => (
+                    <option key={s.id} value={s.name}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={supplierName}
+                  onChange={(e) => setSupplierName(e.target.value)}
+                  placeholder="Supplier Name *"
+                  required
+                  className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+                />
+              )}
+              <input
+                type="text"
+                value={invNo}
+                onChange={(e) => setInvNo(e.target.value)}
+                placeholder="Invoice No *"
+                className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+              />
+              <input
+                type="date"
+                value={invDate}
+                onChange={(e) => setInvDate(e.target.value)}
+                className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+              />
+              <input
+                type="text"
+                value={productName}
+                onChange={(e) => setProductName(e.target.value)}
+                placeholder="Model / Product *"
+                className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+              />
+              <input
+                type="text"
+                value={color}
+                onChange={(e) => setColor(e.target.value)}
+                placeholder="Color (e.g. Black)"
+                className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+              />
               <input
                 type="number"
-                value={salePrice}
-                onChange={(e) => setSalePrice(e.target.value)}
-                placeholder="Sale Price"
-                className="flex-1 rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+                min={1}
+                value={qty}
+                onChange={(e) => setQty(Number(e.target.value))}
+                placeholder="Quantity"
+                className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
               />
-              <button
-                type="button"
-                onClick={addRow}
-                className="rounded-xl bg-brand-primary px-4 py-2 text-sm font-bold text-white"
-              >
-                +
-              </button>
+              <input
+                type="text"
+                value={imei}
+                onChange={(e) => setImei(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.preventDefault()
+                }}
+                placeholder="IMEI / Barcode / SL Scan"
+                className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+              />
+              <input
+                type="number"
+                value={costPrice}
+                onChange={(e) => setCostPrice(e.target.value)}
+                placeholder="Cost Price"
+                className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+              />
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  value={salePrice}
+                  onChange={(e) => setSalePrice(e.target.value)}
+                  placeholder="Sale Price"
+                  className="flex-1 rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+                />
+                <button
+                  type="button"
+                  onClick={addRow}
+                  title="Add to Purchase List"
+                  className="rounded-xl bg-brand-primary px-4 py-2 text-sm font-bold text-white hover:bg-brand-deep"
+                >
+                  +
+                </button>
+              </div>
             </div>
-          </div>
+          </form>
 
-          {draftRows.length > 0 ? (
-            <div className="text-xs text-text-muted">
-              {draftRows.length} item(s) added to draft purchase.
+          {/* Draft Purchase List */}
+          <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4">
+            <h2 className="text-lg font-semibold text-ink-dark">Purchase List (Draft Review)</h2>
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-sm">
+                <thead className="border-b border-silver-muted/60 text-text-muted">
+                  <tr>
+                    <th className="pb-2 pr-3">#SL</th>
+                    <th className="pb-2 pr-3">Supplier</th>
+                    <th className="pb-2 pr-3">Invoice No</th>
+                    <th className="pb-2 pr-3">Product</th>
+                    <th className="pb-2 pr-3">Color</th>
+                    <th className="pb-2 pr-3">IMEI / SL</th>
+                    <th className="pb-2 pr-3">Qty</th>
+                    <th className="pb-2 pr-3">Cost</th>
+                    <th className="pb-2 pr-3">Sale</th>
+                    <th className="pb-2 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-silver-muted/40">
+                  {draftRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="py-4 text-center text-text-muted">
+                        Click "+" to add products to the Purchase List before saving.
+                      </td>
+                    </tr>
+                  ) : (
+                    draftRows.map((r, idx) => (
+                      <tr key={r.id}>
+                        <td className="py-2 pr-3">{idx + 1}</td>
+                        <td className="py-2 pr-3">{r.supplierName}</td>
+                        <td className="py-2 pr-3">{r.invNo}</td>
+                        <td className="py-2 pr-3 font-medium text-ink-dark">{r.productName}</td>
+                        <td className="py-2 pr-3">{r.color || '—'}</td>
+                        <td className="py-2 pr-3">{r.imei || '—'}</td>
+                        <td className="py-2 pr-3">{r.qty}</td>
+                        <td className="py-2 pr-3">{r.cost}</td>
+                        <td className="py-2 pr-3">{r.sale}</td>
+                        <td className="py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setDraftRows((prev) => prev.filter((x) => x.id !== r.id))}
+                            className="rounded-lg bg-accent-coral/10 px-2.5 py-1 text-xs font-semibold text-accent-coral"
+                          >
+                            Remove
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
-          ) : null}
 
-          <button
-            type="submit"
-            className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand"
-          >
-            Save Purchase
-          </button>
-        </form>
+            <button
+              type="button"
+              onClick={(e) => void savePurchase(e)}
+              className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand"
+            >
+              Save Purchase
+            </button>
+          </section>
+        </div>
       ) : (
         <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)]">
           <table className="min-w-full text-left text-sm">

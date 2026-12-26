@@ -168,16 +168,6 @@ export default function Products() {
               ))}
             </select>
           ) : null}
-
-          {isOwner ? (
-            <button
-              type="button"
-              onClick={() => setShowAdd((prev) => !prev)}
-              className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand hover:opacity-95 transition"
-            >
-              {showAdd ? 'Close Form' : '+ Add Product'}
-            </button>
-          ) : null}
         </div>
       </div>
 
@@ -185,82 +175,6 @@ export default function Products() {
         <div className="rounded-xl border border-brand-primary/30 bg-brand-primary/10 px-4 py-3 text-sm text-brand-deep">
           {message}
         </div>
-      ) : null}
-
-      {isOwner && showAdd ? (
-        <form
-          onSubmit={(e) => void handleCreateProduct(e)}
-          className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4"
-        >
-          <h2 className="text-lg font-semibold text-ink-dark">Add New Product</h2>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <select
-              value={newCategoryId}
-              onChange={(e) => setNewCategoryId(e.target.value)}
-              required
-              className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
-            >
-              <option value="">Select Category *</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <select
-              value={newBrandId}
-              onChange={(e) => setNewBrandId(e.target.value)}
-              className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
-            >
-              <option value="">Select Brand</option>
-              {brands.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="Product name *"
-              required
-              className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
-            />
-            <input
-              type="text"
-              value={newSku}
-              onChange={(e) => setNewSku(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.preventDefault()
-              }}
-              placeholder="SKU / Barcode"
-              className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
-            />
-            <input
-              type="number"
-              step="0.01"
-              value={newCost}
-              onChange={(e) => setNewCost(e.target.value)}
-              placeholder="Cost price"
-              className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
-            />
-            <input
-              type="number"
-              step="0.01"
-              value={newPrice}
-              onChange={(e) => setNewPrice(e.target.value)}
-              placeholder="Selling price"
-              className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
-            />
-          </div>
-          <button
-            type="submit"
-            className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand hover:opacity-95 transition"
-          >
-            Save Product
-          </button>
-        </form>
       ) : null}
 
       {/* Product List */}
