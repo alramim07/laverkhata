@@ -10,6 +10,9 @@ interface ContactItem {
   alternate_number?: string
   brands?: string[]
   purchases_count?: number
+  product_name?: string
+  quantity?: number
+  total_amount?: string | number
 }
 
 export default function StoreContacts() {
@@ -285,7 +288,15 @@ export default function StoreContacts() {
                 <tr>
                   <th className="pb-2 pr-4">Name</th>
                   <th className="pb-2 pr-4">Mobile</th>
-                  <th className="pb-2">Details</th>
+                  {tab === 'customers' ? (
+                    <>
+                      <th className="pb-2 pr-4">Product Name/Model</th>
+                      <th className="pb-2 pr-4">Quantity</th>
+                      <th className="pb-2">Total Amount</th>
+                    </>
+                  ) : (
+                    <th className="pb-2">Details</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-silver-muted/40">
@@ -293,7 +304,15 @@ export default function StoreContacts() {
                   <tr key={c.id}>
                     <td className="py-2.5 pr-4 font-medium text-ink-dark">{c.name}</td>
                     <td className="py-2.5 pr-4 text-text-muted">{c.mobile}</td>
-                    <td className="py-2.5 text-text-muted">{c.alternate_number || '—'}</td>
+                    {tab === 'customers' ? (
+                      <>
+                        <td className="py-2.5 pr-4 text-text-muted">{c.product_name || '—'}</td>
+                        <td className="py-2.5 pr-4 text-text-muted">{c.quantity ?? c.purchases_count ?? 0}</td>
+                        <td className="py-2.5 font-medium text-ink-dark">{c.total_amount ?? '0.00'}</td>
+                      </>
+                    ) : (
+                      <td className="py-2.5 text-text-muted">{c.alternate_number || '—'}</td>
+                    )}
                   </tr>
                 ))}
               </tbody>
