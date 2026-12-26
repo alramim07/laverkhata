@@ -85,7 +85,6 @@ export default function StoreContacts() {
       setToast('Name and Mobile are required.')
       return
     }
-    const endpoint = contactType === 'supplier' ? '/api/v1/suppliers' : '/api/v1/customers'
     try {
       const created = await api<ContactItem>('/api/v1/suppliers', {
         method: 'POST',
