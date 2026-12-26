@@ -121,7 +121,7 @@ export default function Products() {
     const id = deleteTarget.id
     setDeleteTarget(null)
     try {
-      await api(`/api/v1/products/${id}`, { method: 'DELETE' })
+      await api(`/api/v1/products/${id}?store_id=${encodeURIComponent(storeId)}`, { method: 'DELETE' })
       setProducts((prev) => prev.filter((p) => p.id !== id))
       setMessage('Product deleted.')
     } catch (err) {
