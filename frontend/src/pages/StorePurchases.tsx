@@ -39,6 +39,8 @@ export default function StorePurchases() {
 
   // Purchase form fields
   const [supplierName, setSupplierName] = useState('')
+  const [supplierDropdownOpen, setSupplierDropdownOpen] = useState(false)
+  const [supplierSearch, setSupplierSearch] = useState('')
   const [invNo, setInvNo] = useState('')
   const [invDate, setInvDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [productName, setProductName] = useState('')
@@ -78,9 +80,6 @@ export default function StorePurchases() {
       setPurchases(Array.isArray(purRes) ? purRes : (purRes.data ?? []))
       const supList = Array.isArray(supRes) ? supRes : (supRes.data ?? [])
       setSuppliers(supList)
-      if (supList.length > 0 && !supplierName) {
-        setSupplierName(supList[0].name)
-      }
     })()
   }, [storeSlug])
 
@@ -194,19 +193,51 @@ export default function StorePurchases() {
             className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4"
           >
             <div className="grid gap-4 sm:grid-cols-3">
-              <select
-                value={supplierName}
-                onChange={(e) => setSupplierName(e.target.value)}
-                required
-                className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
-              >
-                <option value="">Select Supplier *</option>
-                {suppliers.map((s) => (
-                  <option key={s.id} value={s.name}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setSupplierDropdownOpen((o) => !o)}
+                  className="flex w-full items-center justify-between rounded-xl border border-brand-primary/35 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+                >
+                  <span className={supplierName ? 'text-ink-dark truncate' : 'text-text-muted truncate'}>
+                    {supplierName || 'Select Supplier *'}
+                  </span>
+                  <span className="ml-2 text-xs text-text-muted">{supplierDropdownOpen ? '▴' : '▾'}</span>
+                </button>
+                {supplierDropdownOpen ? (
+                  <div className="absolute z-30 mt-1.5 w-full rounded-xl border border-white/80 bg-white/95 backdrop-blur-xl p-2.5 shadow-xl space-y-2">
+                    <input
+                      type="search"
+                      value={supplierSearch}
+                      onChange={(e) => setSupplierSearch(e.target.value)}
+                      placeholder="Search supplier..."
+                      className="w-full rounded-lg border bg-white px-3 py-1.5 text-xs text-ink-dark"
+                    />
+                    <div className="max-h-40 overflow-y-auto space-y-1">
+                      {suppliers
+                        .filter((s) => s.name.toLowerCase().includes(supplierSearch.trim().toLowerCase()))
+                        .map((s) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => {
+                              setSupplierName(s.name)
+                              setSupplierDropdownOpen(false)
+                              setSupplierSearch('')
+                            }}
+                            className={`block w-full rounded-lg px-2.5 py-1.5 text-left text-sm transition ${
+                              supplierName === s.name
+                                ? 'bg-brand-primary/15 font-semibold text-brand-deep'
+                                : 'text-ink-dark hover:bg-brand-primary/10'
+                            }`}
+                          >
+                            {s.name}
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
               <input
                 type="text"
                 value={invNo}
