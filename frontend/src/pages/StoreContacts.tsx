@@ -25,7 +25,6 @@ export default function StoreContacts() {
     if (t === 'customers' || t === 'suppliers' || t === 'add') return t
     return isManager ? 'customers' : 'add'
   })
-  const contactType = 'supplier'
 
   useEffect(() => {
     const t = searchParams.get('tab')
