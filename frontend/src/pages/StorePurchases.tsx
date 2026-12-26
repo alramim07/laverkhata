@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { api, resolveStoreId } from '../api/client'
 
@@ -41,6 +41,7 @@ export default function StorePurchases() {
   const [supplierName, setSupplierName] = useState('')
   const [supplierDropdownOpen, setSupplierDropdownOpen] = useState(false)
   const [supplierSearch, setSupplierSearch] = useState('')
+  const supplierDropdownRef = useRef<HTMLDivElement>(null)
   const [invNo, setInvNo] = useState('')
   const [invDate, setInvDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [productName, setProductName] = useState('')
@@ -52,6 +53,17 @@ export default function StorePurchases() {
   const [draftRows, setDraftRows] = useState<DraftRow[]>([])
   const [viewPurchase, setViewPurchase] = useState<PurchaseItem | null>(null)
   const [toast, setToast] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!supplierDropdownOpen) return
+    const onMouseDown = (e: MouseEvent) => {
+      if (supplierDropdownRef.current && !supplierDropdownRef.current.contains(e.target as Node)) {
+        setSupplierDropdownOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onMouseDown)
+    return () => document.removeEventListener('mousedown', onMouseDown)
+  }, [supplierDropdownOpen])
 
   useEffect(() => {
     if (!viewPurchase) return
@@ -193,7 +205,7 @@ export default function StorePurchases() {
             className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4"
           >
             <div className="grid gap-4 sm:grid-cols-3">
-              <div className="relative">
+              <div className="relative" ref={supplierDropdownRef}>
                 <button
                   type="button"
                   onClick={() => setSupplierDropdownOpen((o) => !o)}

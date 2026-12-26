@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { api, resolveStoreId } from '../api/client'
 
@@ -27,6 +27,17 @@ export default function StoreContacts() {
   })
 
   useEffect(() => {
+    if (!brandDropdownOpen) return
+    const onMouseDown = (e: MouseEvent) => {
+      if (brandDropdownRef.current && !brandDropdownRef.current.contains(e.target as Node)) {
+        setBrandDropdownOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onMouseDown)
+    return () => document.removeEventListener('mousedown', onMouseDown)
+  }, [brandDropdownOpen])
+
+  useEffect(() => {
     const t = searchParams.get('tab')
     if (t === 'customers' || t === 'suppliers' || t === 'add') {
       setTab(t)
@@ -40,6 +51,7 @@ export default function StoreContacts() {
   const [selectedBrands, setSelectedBrands] = useState<string[]>([])
   const [brandDropdownOpen, setBrandDropdownOpen] = useState(false)
   const [brandSearch, setBrandSearch] = useState('')
+  const brandDropdownRef = useRef<HTMLDivElement>(null)
 
   // Customer quick-sale fields
   const [productCode, setProductCode] = useState('')
@@ -200,7 +212,7 @@ export default function StoreContacts() {
             </div>
 
             {brands.length > 0 ? (
-              <div className="relative">
+              <div className="relative" ref={brandDropdownRef}>
                 <label className="block text-xs font-medium text-text-muted mb-1">Brands</label>
                 <button
                   type="button"
