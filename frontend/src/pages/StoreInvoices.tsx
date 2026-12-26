@@ -145,7 +145,7 @@ export default function StoreInvoices() {
               onChange={(e) => setPaymentVia(e.target.value)}
               className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
             >
-              <option value="cash">Cash (Default)</option>
+              <option value="cash">Cash</option>
               {paymentOptions.map((opt) => (
                 <option key={opt.id} value={opt.id}>
                   {opt.name}
@@ -156,7 +156,7 @@ export default function StoreInvoices() {
               type="number"
               value={paidAmount}
               onChange={(e) => setPaidAmount(e.target.value)}
-              placeholder="Customer Paid"
+              placeholder="Payment Amount"
               className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
             />
             <input
