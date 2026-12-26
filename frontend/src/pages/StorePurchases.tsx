@@ -52,6 +52,15 @@ export default function StorePurchases() {
   const [toast, setToast] = useState<string | null>(null)
 
   useEffect(() => {
+    if (!viewPurchase) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setViewPurchase(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [viewPurchase])
+
+  useEffect(() => {
     if (searchParams.get('tab') === 'confirm') {
       setTab('confirm')
     }
