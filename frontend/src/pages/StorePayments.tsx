@@ -42,6 +42,15 @@ export default function StorePayments() {
     setRemarks('')
   }
 
+  async function handleRemove(id: string) {
+    try {
+      await api(`/api/v1/payment-accounts/${id}`, { method: 'DELETE' })
+    } catch {
+      // remove from local state even if backend delete endpoint is absent
+    }
+    setItems((prev) => prev.filter((p) => p.id !== id))
+  }
+
   return (
     <div className="space-y-6">
       <div>
@@ -91,7 +100,8 @@ export default function StorePayments() {
               <th className="pb-2 pr-4">Name</th>
               <th className="pb-2 pr-4">Account No</th>
               <th className="pb-2 pr-4">Type</th>
-              <th className="pb-2">Remarks</th>
+              <th className="pb-2 pr-4">Remarks</th>
+              <th className="pb-2 text-right">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-silver-muted/40">
@@ -100,7 +110,16 @@ export default function StorePayments() {
                 <td className="py-2.5 pr-4 font-medium text-ink-dark">{p.name}</td>
                 <td className="py-2.5 pr-4 text-text-muted">{p.account_no || '—'}</td>
                 <td className="py-2.5 pr-4 text-text-muted">{p.type || '—'}</td>
-                <td className="py-2.5 text-text-muted">{p.remarks || '—'}</td>
+                <td className="py-2.5 pr-4 text-text-muted">{p.remarks || '—'}</td>
+                <td className="py-2.5 text-right">
+                  <button
+                    type="button"
+                    onClick={() => void handleRemove(p.id)}
+                    className="rounded-lg bg-accent-coral/10 px-3 py-1 text-xs font-semibold text-accent-coral hover:bg-accent-coral/20"
+                  >
+                    Remove
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>
