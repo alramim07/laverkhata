@@ -10,6 +10,7 @@ interface PurchaseItem {
   total_cost?: string | number
   expected_quantity?: number
   created_at?: string
+  items?: DraftRow[]
 }
 
 interface DraftRow {
@@ -395,11 +396,45 @@ export default function StorePurchases() {
               </button>
             </div>
 
-            <div className="rounded-xl border border-silver-muted/40 bg-white/70 p-4 text-sm text-ink-dark space-y-1">
-              <p><strong>Invoice No:</strong> {viewPurchase.invoice_no || viewPurchase.id}</p>
-              <p><strong>Supplier:</strong> {viewPurchase.supplier_name || '—'}</p>
-              <p><strong>Expected Quantity:</strong> {viewPurchase.expected_quantity ?? 0}</p>
-              <p><strong>Total Cost:</strong> {viewPurchase.total_cost ?? '0.00'}</p>
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-sm">
+                <thead className="border-b border-silver-muted/60 text-text-muted">
+                  <tr>
+                    <th className="pb-2 pr-3">#SL</th>
+                    <th className="pb-2 pr-3">Supplier</th>
+                    <th className="pb-2 pr-3">Invoice No</th>
+                    <th className="pb-2 pr-3">Product</th>
+                    <th className="pb-2 pr-3">Color</th>
+                    <th className="pb-2 pr-3">IMEI / SL</th>
+                    <th className="pb-2 pr-3">Qty</th>
+                    <th className="pb-2 pr-3">Cost</th>
+                    <th className="pb-2">Sale</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-silver-muted/40">
+                  {(viewPurchase.items ?? []).length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-4 text-center text-text-muted">
+                        No product items recorded (Expected Qty: {viewPurchase.expected_quantity ?? 0}).
+                      </td>
+                    </tr>
+                  ) : (
+                    (viewPurchase.items ?? []).map((item, idx) => (
+                      <tr key={idx}>
+                        <td className="py-2 pr-3">{idx + 1}</td>
+                        <td className="py-2 pr-3">{item.supplierName || viewPurchase.supplier_name || '—'}</td>
+                        <td className="py-2 pr-3">{item.invNo || viewPurchase.invoice_no || '—'}</td>
+                        <td className="py-2 pr-3 font-medium text-ink-dark">{item.productName || '—'}</td>
+                        <td className="py-2 pr-3">{item.color || '—'}</td>
+                        <td className="py-2 pr-3">{item.imei || '—'}</td>
+                        <td className="py-2 pr-3">{item.qty ?? 1}</td>
+                        <td className="py-2 pr-3">{item.cost ?? '0'}</td>
+                        <td className="py-2">{item.sale ?? '0'}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
 
             <div className="flex justify-end">
