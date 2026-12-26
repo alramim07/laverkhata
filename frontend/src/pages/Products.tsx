@@ -13,12 +13,6 @@ interface ProductItem {
   status?: string
 }
 
-interface ImportResult {
-  created: number
-  errors: Array<{ row: number; message: string }>
-  dry_run: boolean
-}
-
 export default function Products() {
   const [stores, setStores] = useState<OwnerSummary['store_list']>([])
   const [storeId, setStoreId] = useState('')
