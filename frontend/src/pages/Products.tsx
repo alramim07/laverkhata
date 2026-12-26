@@ -117,13 +117,14 @@ export default function Products() {
 
   async function handleDeleteProduct(id: string) {
     if (!isOwner) return
+    if (!window.confirm('Are you sure you want to delete this product?')) return
     try {
       await api(`/api/v1/products/${id}`, { method: 'DELETE' })
-    } catch {
-      // remove from local list even if backend delete endpoint is absent
+      setProducts((prev) => prev.filter((p) => p.id !== id))
+      setMessage('Product deleted.')
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Could not delete product.')
     }
-    setProducts((prev) => prev.filter((p) => p.id !== id))
-    setMessage('Product deleted.')
   }
 
   const filtered = products.filter((p) => {

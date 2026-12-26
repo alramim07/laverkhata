@@ -71,6 +71,8 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('must.change.credentials');
         Route::post('products', [ProductController::class, 'store'])
             ->middleware(['owner.only', 'must.change.credentials']);
+        Route::delete('products/{product}', [ProductController::class, 'destroy'])
+            ->middleware(['owner.only', 'must.change.credentials']);
         Route::get('products/resolve-barcode', [ProductController::class, 'resolveBarcode'])
             ->middleware(['must.change.credentials', 'rate.limit:barcode_lookup']);
         Route::post('products/import', [ProductImportController::class, 'import'])
