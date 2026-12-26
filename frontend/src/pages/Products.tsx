@@ -29,6 +29,10 @@ export default function Products() {
 
   // Add Product modal/form state (Owner only)
   const [showAdd, setShowAdd] = useState(false)
+  const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([])
+  const [brands, setBrands] = useState<Array<{ id: string; name: string }>>([])
+  const [newCategoryId, setNewCategoryId] = useState('')
+  const [newBrandId, setNewBrandId] = useState('')
   const [newName, setNewName] = useState('')
   const [newSku, setNewSku] = useState('')
   const [newPrice, setNewPrice] = useState('')
@@ -78,6 +82,18 @@ export default function Products() {
   useEffect(() => {
     if (storeId) {
       void loadProducts(storeId)
+      void (async () => {
+        const [cats, brs] = await Promise.all([
+          api<{ data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>>(`/api/v1/categories?store_id=${encodeURIComponent(storeId)}`).catch(() => []),
+          api<{ data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>>(`/api/v1/brands?store_id=${encodeURIComponent(storeId)}`).catch(() => []),
+        ])
+        const catList = Array.isArray(cats) ? cats : (cats.data ?? [])
+        const brList = Array.isArray(brs) ? brs : (brs.data ?? [])
+        setCategories(catList)
+        setBrands(brList)
+        if (catList.length > 0 && !newCategoryId) setNewCategoryId(catList[0].id)
+        if (brList.length > 0 && !newBrandId) setNewBrandId(brList[0].id)
+      })()
     }
   }, [storeId])
 
@@ -89,6 +105,8 @@ export default function Products() {
         method: 'POST',
         body: JSON.stringify({
           store_id: storeId,
+          category_id: newCategoryId || undefined,
+          brand_id: newBrandId || undefined,
           name: newName.trim(),
           sku: newSku.trim() || undefined,
           selling_price: newPrice ? Number(newPrice) : 0,
@@ -223,7 +241,32 @@ export default function Products() {
           className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4"
         >
           <h2 className="text-lg font-semibold text-ink-dark">Add New Product</h2>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <select
+              value={newCategoryId}
+              onChange={(e) => setNewCategoryId(e.target.value)}
+              required
+              className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
+            >
+              <option value="">Select Category *</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={newBrandId}
+              onChange={(e) => setNewBrandId(e.target.value)}
+              className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
+            >
+              <option value="">Select Brand</option>
+              {brands.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
             <input
               type="text"
               value={newName}
