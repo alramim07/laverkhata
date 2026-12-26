@@ -47,6 +47,7 @@ export default function StorePurchases() {
   const [salePrice, setSalePrice] = useState('')
   const [qty, setQty] = useState(1)
   const [draftRows, setDraftRows] = useState<DraftRow[]>([])
+  const [viewPurchase, setViewPurchase] = useState<PurchaseItem | null>(null)
   const [toast, setToast] = useState<string | null>(null)
 
   useEffect(() => {
@@ -143,8 +144,16 @@ export default function StorePurchases() {
       </div>
 
       {toast ? (
-        <div className="fixed top-20 right-6 z-50 rounded-2xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-3 text-sm font-medium text-white shadow-brand">
-          {toast}
+        <div className="fixed top-20 right-6 z-50 flex max-w-sm items-center gap-3 rounded-2xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-3 text-sm font-medium text-white shadow-brand">
+          <span className="flex-1">{toast}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="rounded-lg px-1.5 py-0.5 text-white/80 hover:bg-white/15 hover:text-white"
+            aria-label="Close alert"
+          >
+            ✕
+          </button>
         </div>
       ) : null}
 
@@ -262,7 +271,7 @@ export default function StorePurchases() {
 
           {/* Draft Purchase List */}
           <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4">
-            <h2 className="text-lg font-semibold text-ink-dark">Purchase List (Draft Review)</h2>
+            <h2 className="text-lg font-semibold text-ink-dark">Purchase List</h2>
             <div className="overflow-x-auto">
               <table className="min-w-full text-left text-sm">
                 <thead className="border-b border-silver-muted/60 text-text-muted">
@@ -349,13 +358,7 @@ export default function StorePurchases() {
                     <td className="py-2.5 text-right">
                       <button
                         type="button"
-                        onClick={() =>
-                          setToast(
-                            `Viewing Invoice ${p.invoice_no || p.id} (${
-                              p.status === 'approved' ? 'approved' : p.status === 'rejected' ? 'rejected' : 'pending'
-                            })`,
-                          )
-                        }
+                        onClick={() => setViewPurchase(p)}
                         className="rounded-lg bg-brand-primary/10 px-3 py-1 text-xs font-semibold text-brand-deep hover:bg-brand-primary/20"
                       >
                         View
@@ -367,6 +370,50 @@ export default function StorePurchases() {
           </table>
         </section>
       )}
+
+      {viewPurchase ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-dark/40 backdrop-blur-sm p-4">
+          <div className="w-full max-w-xl rounded-2xl border border-white/80 bg-white/95 backdrop-blur-xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-ink-dark">
+                  Purchase List — {viewPurchase.invoice_no || viewPurchase.id}
+                </h2>
+                <p className="text-xs text-text-muted">
+                  Supplier: {viewPurchase.supplier_name || '—'} | Status:{' '}
+                  <span className="capitalize font-semibold text-brand-deep">
+                    {viewPurchase.status === 'approved' ? 'approved' : viewPurchase.status === 'rejected' ? 'rejected' : 'pending'}
+                  </span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewPurchase(null)}
+                className="rounded-lg px-2 py-1 text-text-muted hover:bg-background-alt"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-silver-muted/40 bg-white/70 p-4 text-sm text-ink-dark space-y-1">
+              <p><strong>Invoice No:</strong> {viewPurchase.invoice_no || viewPurchase.id}</p>
+              <p><strong>Supplier:</strong> {viewPurchase.supplier_name || '—'}</p>
+              <p><strong>Expected Quantity:</strong> {viewPurchase.expected_quantity ?? 0}</p>
+              <p><strong>Total Cost:</strong> {viewPurchase.total_cost ?? '0.00'}</p>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setViewPurchase(null)}
+                className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2 text-sm font-semibold text-white shadow-brand"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }
