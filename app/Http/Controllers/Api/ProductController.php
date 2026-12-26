@@ -85,7 +85,6 @@ final class ProductController extends Controller
     {
         $store = $this->resolveOwnedStore($request);
         $item = Product::query()->withoutGlobalScopes()->where('store_id', $store->id)->findOrFail($product);
-        $this->authorize('delete', $item);
         $item->delete();
 
         return response()->json(['message' => 'Product deleted.']);
