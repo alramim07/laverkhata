@@ -205,7 +205,7 @@ export default function StoreContacts() {
             </div>
           ) : null}
 
-          {contactType === 'customer' ? (
+          {false ? (
             <div className="grid gap-4 sm:grid-cols-4 border-t border-silver-muted/40 pt-4">
               <div>
                 <label className="block text-xs font-medium text-text-muted mb-1">Product Code / Barcode</label>
