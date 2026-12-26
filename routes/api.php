@@ -94,6 +94,8 @@ Route::prefix('v1')->group(function (): void {
         Route::post('compatibilities', [CompatibilityController::class, 'store'])
             ->middleware(['owner.only', 'must.change.credentials']);
 
+        Route::get('purchases', [PurchaseController::class, 'index'])
+            ->middleware(['owner.only', 'must.change.credentials']);
         Route::post('purchases', [PurchaseController::class, 'store'])
             ->middleware(['owner.only', 'must.change.credentials']);
         Route::post('purchases/{purchase}/submit', [PurchaseController::class, 'submit'])

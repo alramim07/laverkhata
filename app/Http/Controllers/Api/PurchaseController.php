@@ -32,6 +32,22 @@ final class PurchaseController extends Controller
     ) {
     }
 
+    public function index(Request $request): JsonResponse
+    {
+        $this->authorizeOwner($request);
+        $storeId = (string) $request->query('store_id', '');
+        [$owner, $store] = $this->resolveOwnedStore($request, $storeId);
+        TenantContext::set($store);
+
+        $purchases = Purchase::query()
+            ->where('store_id', $store->id)
+            ->orderByDesc('created_at')
+            ->get()
+            ->map(fn (Purchase $p) => $this->payload($p));
+
+        return response()->json(['data' => $purchases]);
+    }
+
     public function store(Request $request): JsonResponse
     {
         $this->authorizeOwner($request);
