@@ -374,7 +374,7 @@ export default function StorePurchases() {
 
       {viewPurchase ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-dark/40 backdrop-blur-sm p-4">
-          <div className="w-full max-w-4xl rounded-2xl border border-white/80 bg-white/95 backdrop-blur-xl p-6 shadow-2xl space-y-4">
+          <div className="flex h-[82vh] w-[92vw] max-w-6xl flex-col rounded-2xl border border-white/80 bg-white/95 backdrop-blur-xl p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-bold text-ink-dark">
@@ -396,11 +396,10 @@ export default function StorePurchases() {
               </button>
             </div>
 
-            <div className="overflow-x-auto">
+            <div className="flex-1 overflow-auto">
               <table className="min-w-full text-left text-sm">
                 <thead className="border-b border-silver-muted/60 text-text-muted">
                   <tr>
-                    <th className="pb-2 pr-3">#SL</th>
                     <th className="pb-2 pr-3">Supplier</th>
                     <th className="pb-2 pr-3">Invoice No</th>
                     <th className="pb-2 pr-3">Product</th>
@@ -414,14 +413,13 @@ export default function StorePurchases() {
                 <tbody className="divide-y divide-silver-muted/40">
                   {(viewPurchase.items ?? []).length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-4 text-center text-text-muted">
+                      <td colSpan={8} className="py-6 text-center text-text-muted">
                         No product items recorded (Expected Qty: {viewPurchase.expected_quantity ?? 0}).
                       </td>
                     </tr>
                   ) : (
                     (viewPurchase.items ?? []).map((item, idx) => (
                       <tr key={idx}>
-                        <td className="py-2 pr-3">{idx + 1}</td>
                         <td className="py-2 pr-3">{item.supplierName || viewPurchase.supplier_name || '—'}</td>
                         <td className="py-2 pr-3">{item.invNo || viewPurchase.invoice_no || '—'}</td>
                         <td className="py-2 pr-3 font-medium text-ink-dark">{item.productName || '—'}</td>

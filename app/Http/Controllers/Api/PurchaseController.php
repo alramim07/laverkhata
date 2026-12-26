@@ -56,6 +56,7 @@ final class PurchaseController extends Controller
             'supplier_name' => ['required', 'string', 'max:255'],
             'expected_quantity' => ['nullable', 'integer', 'min:0'],
             'invoice_no' => ['nullable', 'string', 'max:255'],
+            'items' => ['nullable', 'array'],
         ]);
 
         [$owner, $store] = $this->resolveOwnedStore($request, $validated['store_id']);
@@ -64,6 +65,11 @@ final class PurchaseController extends Controller
         $purchase = $this->createDraft->handle($owner, $store, $validated);
         if (! empty($validated['invoice_no'])) {
             $purchase->invoice_no = $validated['invoice_no'];
+        }
+        if (! empty($validated['items'])) {
+            $purchase->items_json = $validated['items'];
+        }
+        if (! empty($validated['invoice_no']) || ! empty($validated['items'])) {
             $purchase->save();
         }
 
@@ -222,6 +228,7 @@ final class PurchaseController extends Controller
             'expected_quantity' => $purchase->expected_quantity,
             'received_quantity' => $purchase->received_quantity,
             'rejection_reason' => $purchase->rejection_reason,
+            'items' => $purchase->items_json ?? [],
         ];
     }
 }
