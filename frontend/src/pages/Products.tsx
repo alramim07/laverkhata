@@ -20,17 +20,6 @@ export default function Products() {
   const [products, setProducts] = useState<ProductItem[]>([])
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
-
-  // Add Product modal/form state (Owner only)
-  const [showAdd, setShowAdd] = useState(false)
-  const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([])
-  const [brands, setBrands] = useState<Array<{ id: string; name: string }>>([])
-  const [newCategoryId, setNewCategoryId] = useState('')
-  const [newBrandId, setNewBrandId] = useState('')
-  const [newName, setNewName] = useState('')
-  const [newSku, setNewSku] = useState('')
-  const [newPrice, setNewPrice] = useState('')
-  const [newCost, setNewCost] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<ProductItem | null>(null)
   const [message, setMessage] = useState<string | null>(null)
 
@@ -73,48 +62,8 @@ export default function Products() {
   useEffect(() => {
     if (storeId) {
       void loadProducts(storeId)
-      void (async () => {
-        const [cats, brs] = await Promise.all([
-          api<{ data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>>(`/api/v1/categories?store_id=${encodeURIComponent(storeId)}`).catch(() => []),
-          api<{ data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>>(`/api/v1/brands?store_id=${encodeURIComponent(storeId)}`).catch(() => []),
-        ])
-        const catList = Array.isArray(cats) ? cats : (cats.data ?? [])
-        const brList = Array.isArray(brs) ? brs : (brs.data ?? [])
-        setCategories(catList)
-        setBrands(brList)
-        if (catList.length > 0 && !newCategoryId) setNewCategoryId(catList[0].id)
-        if (brList.length > 0 && !newBrandId) setNewBrandId(brList[0].id)
-      })()
     }
   }, [storeId])
-
-  async function handleCreateProduct(e: React.FormEvent) {
-    e.preventDefault()
-    if (!isOwner || !storeId || !newName.trim()) return
-    try {
-      await api('/api/v1/products', {
-        method: 'POST',
-        body: JSON.stringify({
-          store_id: storeId,
-          category_id: newCategoryId || undefined,
-          brand_id: newBrandId || undefined,
-          name: newName.trim(),
-          barcode: newSku.trim() || undefined,
-          purchase_price: newCost ? Number(newCost) : 0,
-          sale_price: newPrice ? Number(newPrice) : 0,
-        }),
-      })
-      setNewName('')
-      setNewSku('')
-      setNewPrice('')
-      setNewCost('')
-      setShowAdd(false)
-      setMessage('Product created.')
-      await loadProducts(storeId)
-    } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Could not create product.')
-    }
-  }
 
   async function confirmDeleteProduct() {
     if (!isOwner || !deleteTarget) return
