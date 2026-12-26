@@ -343,11 +343,19 @@ export default function StorePurchases() {
                 .map((p) => (
                   <tr key={p.id}>
                     <td className="py-2.5 pr-4 font-medium text-ink-dark">{p.invoice_no || p.id}</td>
-                    <td className="py-2.5 pr-4 text-brand-deep font-semibold">{p.status || 'pending'}</td>
+                    <td className="py-2.5 pr-4 text-brand-deep font-semibold capitalize">
+                      {p.status === 'approved' ? 'approved' : p.status === 'rejected' ? 'rejected' : 'pending'}
+                    </td>
                     <td className="py-2.5 text-right">
                       <button
                         type="button"
-                        onClick={() => setToast(`Viewing Invoice ${p.invoice_no || p.id} (${p.status || 'pending'})`)}
+                        onClick={() =>
+                          setToast(
+                            `Viewing Invoice ${p.invoice_no || p.id} (${
+                              p.status === 'approved' ? 'approved' : p.status === 'rejected' ? 'rejected' : 'pending'
+                            })`,
+                          )
+                        }
                         className="rounded-lg bg-brand-primary/10 px-3 py-1 text-xs font-semibold text-brand-deep hover:bg-brand-primary/20"
                       >
                         View
