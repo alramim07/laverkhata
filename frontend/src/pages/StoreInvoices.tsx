@@ -24,6 +24,8 @@ export default function StoreInvoices() {
   const [customerNumber, setCustomerNumber] = useState('')
   const [customerName, setCustomerName] = useState('')
   const [customerAddress, setCustomerAddress] = useState('')
+  const [paymentOptions, setPaymentOptions] = useState<Array<{ id: string; name: string; type?: string }>>([])
+  const [paymentVia, setPaymentVia] = useState('cash')
   const [paidAmount, setPaidAmount] = useState('')
   const [remarks, setRemarks] = useState('')
   const [toast, setToast] = useState<string | null>(null)
@@ -33,8 +35,12 @@ export default function StoreInvoices() {
       const targetId = await resolveStoreId(storeSlug)
       if (!targetId) return
       setStoreId(targetId)
-      const res = await api<{ data?: InvoiceRow[] } | InvoiceRow[]>(`/api/v1/invoices?store_id=${targetId}`).catch(() => [])
-      setInvoices(Array.isArray(res) ? res : (res.data ?? []))
+      const [invRes, payRes] = await Promise.all([
+        api<{ data?: InvoiceRow[] } | InvoiceRow[]>(`/api/v1/invoices?store_id=${targetId}`).catch(() => []),
+        api<{ data?: Array<{ id: string; name: string; type?: string }> } | Array<{ id: string; name: string; type?: string }>>(`/api/v1/payment-accounts?store_id=${targetId}`).catch(() => []),
+      ])
+      setInvoices(Array.isArray(invRes) ? invRes : (invRes.data ?? []))
+      setPaymentOptions(Array.isArray(payRes) ? payRes : (payRes.data ?? []))
     })()
   }, [storeSlug])
 
@@ -49,6 +55,7 @@ export default function StoreInvoices() {
           customer_name: customerName,
           customer_number: customerNumber,
           customer_address: customerAddress,
+          payment_method: paymentVia,
           paid_amount: paidAmount ? Number(paidAmount) : 0,
           remarks,
           items: imeiSearch ? [{ imei: imeiSearch, qty: 1 }] : [],
@@ -133,6 +140,18 @@ export default function StoreInvoices() {
               placeholder="Customer Address"
               className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
             />
+            <select
+              value={paymentVia}
+              onChange={(e) => setPaymentVia(e.target.value)}
+              className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+            >
+              <option value="cash">Cash (Default)</option>
+              {paymentOptions.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.name}
+                </option>
+              ))}
+            </select>
             <input
               type="number"
               value={paidAmount}

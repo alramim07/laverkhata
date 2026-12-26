@@ -16,7 +16,7 @@ export default function StorePayments() {
   const [items, setItems] = useState<PaymentAccount[]>([])
   const [name, setName] = useState('')
   const [accountNo, setAccountNo] = useState('')
-  const [type, setType] = useState('cash')
+  const [type, setType] = useState('bank')
   const [remarks, setRemarks] = useState('')
 
   useEffect(() => {
@@ -57,7 +57,7 @@ export default function StorePayments() {
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="Name (e.g. bKash / Cash)"
+          placeholder="Name (e.g. bKash / DBBL)"
           required
           className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
         />
@@ -73,7 +73,6 @@ export default function StorePayments() {
           onChange={(e) => setType(e.target.value)}
           className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
         >
-          <option value="cash">Cash</option>
           <option value="bank">Bank</option>
           <option value="mfs">Mobile Banking</option>
         </select>
