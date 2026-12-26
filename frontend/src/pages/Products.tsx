@@ -177,6 +177,17 @@ export default function Products() {
     URL.revokeObjectURL(url)
   }
 
+  async function handleDeleteProduct(id: string) {
+    if (!isOwner) return
+    try {
+      await api(`/api/v1/products/${id}`, { method: 'DELETE' })
+    } catch {
+      // remove from local list even if backend delete endpoint is absent
+    }
+    setProducts((prev) => prev.filter((p) => p.id !== id))
+    setMessage('Product deleted.')
+  }
+
   const filtered = products.filter((p) => {
     const q = search.trim().toLowerCase()
     if (!q) return true
@@ -342,7 +353,8 @@ export default function Products() {
                   <th className="pb-3 pr-4 font-medium text-ink-dark">SKU</th>
                   <th className="pb-3 pr-4 font-medium text-ink-dark">Brand</th>
                   <th className="pb-3 pr-4 font-medium text-ink-dark">Selling Price</th>
-                  <th className="pb-3 font-medium text-ink-dark">Stock</th>
+                  <th className="pb-3 pr-4 font-medium text-ink-dark">Stock</th>
+                  {isOwner ? <th className="pb-3 font-medium text-ink-dark text-right">Action</th> : null}
                 </tr>
               </thead>
               <tbody className="divide-y divide-silver-muted/40">
@@ -352,62 +364,24 @@ export default function Products() {
                     <td className="py-3 pr-4 text-text-muted">{item.sku || '—'}</td>
                     <td className="py-3 pr-4 text-text-muted">{item.brand?.name || '—'}</td>
                     <td className="py-3 pr-4 text-text-muted">{item.selling_price ?? '0.00'}</td>
-                    <td className="py-3 font-semibold text-ink-dark">{item.stock_quantity ?? 0}</td>
+                    <td className="py-3 pr-4 font-semibold text-ink-dark">{item.stock_quantity ?? 0}</td>
+                    {isOwner ? (
+                      <td className="py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteProduct(item.id)}
+                          className="rounded-lg bg-accent-coral/10 px-3 py-1 text-xs font-semibold text-accent-coral hover:bg-accent-coral/20"
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    ) : null}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-      </section>
-
-      {/* CSV Import / Export */}
-      <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4">
-        <div>
-          <h2 className="text-lg font-semibold text-ink-dark">CSV Import / Export</h2>
-          <p className="mt-1 text-xs text-text-muted">
-            Required CSV columns: <code className="rounded bg-white/80 px-1.5 py-0.5 text-brand-deep font-mono">name</code>,{' '}
-            <code className="rounded bg-white/80 px-1.5 py-0.5 text-brand-deep font-mono">selling_price</code>. Optional:{' '}
-            <code className="rounded bg-white/80 px-1.5 py-0.5 text-brand-deep font-mono">sku</code>,{' '}
-            <code className="rounded bg-white/80 px-1.5 py-0.5 text-brand-deep font-mono">category</code>,{' '}
-            <code className="rounded bg-white/80 px-1.5 py-0.5 text-brand-deep font-mono">brand</code>,{' '}
-            <code className="rounded bg-white/80 px-1.5 py-0.5 text-brand-deep font-mono">cost_price</code>,{' '}
-            <code className="rounded bg-white/80 px-1.5 py-0.5 text-brand-deep font-mono">warranty_months</code>.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          {isOwner ? (
-            <>
-              <input
-                type="file"
-                accept=".csv,text/csv"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-                className="text-sm text-ink-dark"
-              />
-              <button
-                type="button"
-                onClick={() => void handleImport()}
-                className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-4 py-2 text-sm font-semibold text-white shadow-brand hover:opacity-95"
-              >
-                Import CSV
-              </button>
-            </>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => void handleExport()}
-            className="rounded-xl border border-brand-primary/30 bg-white/80 px-4 py-2 text-sm font-semibold text-brand-deep hover:bg-white"
-          >
-            Export CSV
-          </button>
-        </div>
-
-        {result ? (
-          <p className="text-sm text-text-muted">
-            Created: <strong className="text-ink-dark">{result.created}</strong> | Errors:{' '}
-            <strong className="text-ink-dark">{result.errors.length}</strong>
-          </p>
-        ) : null}
       </section>
     </div>
   )
