@@ -198,61 +198,61 @@ export default function StoreContacts() {
                 className="w-full rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
               />
             </div>
-          </div>
 
-          {brands.length > 0 ? (
-            <div className="relative max-w-sm">
-              <label className="block text-xs font-medium text-text-muted mb-1">Brands</label>
-              <button
-                type="button"
-                onClick={() => setBrandDropdownOpen((o) => !o)}
-                className="flex w-full items-center justify-between rounded-xl border border-brand-primary/35 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
-              >
-                <span className="truncate">
-                  {selectedBrands.length > 0
-                    ? brands
-                        .filter((b) => selectedBrands.includes(b.id))
-                        .map((b) => b.name)
-                        .join(', ')
-                    : 'Select Brands...'}
-                </span>
-                <span className="ml-2 text-xs text-text-muted">{brandDropdownOpen ? '▴' : '▾'}</span>
-              </button>
+            {brands.length > 0 ? (
+              <div className="relative">
+                <label className="block text-xs font-medium text-text-muted mb-1">Brands</label>
+                <button
+                  type="button"
+                  onClick={() => setBrandDropdownOpen((o) => !o)}
+                  className="flex w-full items-center justify-between rounded-xl border border-brand-primary/35 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+                >
+                  <span className="truncate">
+                    {selectedBrands.length > 0
+                      ? brands
+                          .filter((b) => selectedBrands.includes(b.id))
+                          .map((b) => b.name)
+                          .join(', ')
+                      : 'Select Brands...'}
+                  </span>
+                  <span className="ml-2 text-xs text-text-muted">{brandDropdownOpen ? '▴' : '▾'}</span>
+                </button>
 
-              {brandDropdownOpen ? (
-                <div className="absolute z-30 mt-1.5 w-full rounded-xl border border-white/80 bg-white/95 backdrop-blur-xl p-2.5 shadow-xl space-y-2">
-                  <input
-                    type="search"
-                    value={brandSearch}
-                    onChange={(e) => setBrandSearch(e.target.value)}
-                    placeholder="Search brands..."
-                    className="w-full rounded-lg border bg-white px-3 py-1.5 text-xs text-ink-dark"
-                  />
-                  <div className="max-h-40 overflow-y-auto space-y-1">
-                    {brands
-                      .filter((b) => b.name.toLowerCase().includes(brandSearch.trim().toLowerCase()))
-                      .map((b) => (
-                        <label
-                          key={b.id}
-                          className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-ink-dark hover:bg-brand-primary/10"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={selectedBrands.includes(b.id)}
-                            onChange={(e) =>
-                              setSelectedBrands((prev) =>
-                                e.target.checked ? [...prev, b.id] : prev.filter((id) => id !== b.id),
-                              )
-                            }
-                          />
-                          <span>{b.name}</span>
-                        </label>
-                      ))}
+                {brandDropdownOpen ? (
+                  <div className="absolute z-30 mt-1.5 w-full rounded-xl border border-white/80 bg-white/95 backdrop-blur-xl p-2.5 shadow-xl space-y-2">
+                    <input
+                      type="search"
+                      value={brandSearch}
+                      onChange={(e) => setBrandSearch(e.target.value)}
+                      placeholder="Search brands..."
+                      className="w-full rounded-lg border bg-white px-3 py-1.5 text-xs text-ink-dark"
+                    />
+                    <div className="max-h-40 overflow-y-auto space-y-1">
+                      {brands
+                        .filter((b) => b.name.toLowerCase().includes(brandSearch.trim().toLowerCase()))
+                        .map((b) => (
+                          <label
+                            key={b.id}
+                            className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-ink-dark hover:bg-brand-primary/10"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedBrands.includes(b.id)}
+                              onChange={(e) =>
+                                setSelectedBrands((prev) =>
+                                  e.target.checked ? [...prev, b.id] : prev.filter((id) => id !== b.id),
+                                )
+                              }
+                            />
+                            <span>{b.name}</span>
+                          </label>
+                        ))}
+                    </div>
                   </div>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+                ) : null}
+              </div>
+            ) : null}
+          </div>
 
           {false ? (
             <div className="grid gap-4 sm:grid-cols-4 border-t border-silver-muted/40 pt-4">
