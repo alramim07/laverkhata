@@ -279,6 +279,9 @@ export default function Products() {
               type="text"
               value={newSku}
               onChange={(e) => setNewSku(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.preventDefault()
+              }}
               placeholder="SKU / Barcode"
               className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
             />
