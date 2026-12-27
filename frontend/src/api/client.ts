@@ -62,6 +62,15 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const data = (await response.json().catch(() => ({}))) as T & ApiError
 
   if (!response.ok) {
+    // Temporary-credential change is owner (Super Admin) only. A manager
+    // must never see that message; send owners to the credentials page.
+    if (data.code === 'MUST_CHANGE_PASSWORD') {
+      if (localStorage.getItem('laverkhata.role') === 'manager') {
+        data.message = 'Request failed'
+      } else if (!window.location.pathname.endsWith('/credentials')) {
+        window.location.href = '/credentials'
+      }
+    }
     if (response.status === 401) {
       localStorage.removeItem(TOKEN_KEY)
       if (!window.location.pathname.endsWith('/login')) {

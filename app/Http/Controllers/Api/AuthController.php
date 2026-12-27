@@ -127,7 +127,8 @@ final class AuthController extends Controller
         return response()->json([
             'token' => $token,
             'role' => 'manager',
-            'must_change' => $manager->must_change_password,
+            // Temporary-credential change is owner-only; managers never see it.
+            'must_change' => false,
             'store_id' => $manager->store_id,
             'store_slug' => $store->slug,
             'manager' => [
@@ -193,6 +194,7 @@ final class AuthController extends Controller
                 'name' => $user->name,
                 'email' => $user->email,
                 'role' => 'manager',
+                'must_change' => false,
                 'store_id' => $user->store_id,
                 'store_slug' => $store?->slug,
                 'store_name' => $store?->name,
@@ -207,6 +209,7 @@ final class AuthController extends Controller
             'name' => $owner->name,
             'email' => $owner->email,
             'role' => 'owner',
+            'must_change' => (bool) $owner->must_change_password,
             'store_limit' => $owner->store_limit,
         ]);
     }

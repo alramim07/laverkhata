@@ -41,8 +41,8 @@ Route::prefix('v1')->group(function (): void {
     Route::middleware('auth:sanctum')->group(function (): void {
         Route::post('auth/credentials', [AuthController::class, 'credentials'])->middleware('owner.only');
         Route::post('auth/logout', [AuthController::class, 'logout'])->middleware('owner.only');
-        // Manager self-service: exempt from must.change.credentials so a new
-        // manager can rotate the temporary password; controller enforces Manager.
+        // Manager self-service password change; controller enforces Manager.
+        // must.change.credentials is owner-only and never blocks managers.
         Route::post('auth/manager-credentials', [AuthController::class, 'managerCredentials']);
         Route::post('auth/manager-logout', [AuthController::class, 'managerLogout']);
 

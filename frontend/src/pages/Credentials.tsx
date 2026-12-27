@@ -16,6 +16,14 @@ export default function Credentials() {
     return null
   }
 
+  // Temporary credentials are owner (Super Admin) only — managers never
+  // change credentials here; theirs are set by the Super Admin.
+  if (localStorage.getItem('laverkhata.role') === 'manager') {
+    const slug = localStorage.getItem('laverkhata.manager_store_slug')
+    navigate(slug ? `/${slug}/dashboard` : '/manager/login', { replace: true })
+    return null
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)

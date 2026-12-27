@@ -60,7 +60,9 @@ final class CreateManager
             'username' => $username,
             'password_hash' => Hash::make($password),
             'pin_hash' => $pin === null ? null : Hash::make($pin),
-            'must_change_password' => true,
+            // Manager credentials are set by the Super Admin; only the owner
+            // (Super Admin) account uses temporary credentials.
+            'must_change_password' => false,
             'status' => 'active',
         ]);
 
