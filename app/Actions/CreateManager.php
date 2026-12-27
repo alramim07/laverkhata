@@ -38,17 +38,43 @@ final class CreateManager
         $email = strtolower(trim($email));
         $username = strtolower(trim($username));
 
-        if (Manager::query()->where('owner_id', $owner->id)->where('email', $email)->exists()) {
-            throw new InvalidArgumentException('A manager with this email already exists.');
-        }
-
-        if (Manager::query()->where('store_id', $store->id)->where('username', $username)->exists()) {
-            throw new InvalidArgumentException('This username is already used in the store.');
+        // Manager login looks up email OR username across the whole
+        // system, so both must be globally unique and must not collide
+        // with each other or with an owner email. Otherwise two people
+        // share one login identity and sales can be attributed to the
+        // wrong manager/store.
+        $identityTaken = Manager::query()
+            ->where(fn ($q) => $q->where('email', $email)->orWhere('username', $email)
+                ->orWhere('email', $username)->orWhere('username', $username))
+            ->exists()
+            || Owner::query()->where('email', $email)->orWhere('email', $username)->exists();
+        if ($identityTaken) {
+            throw new InvalidArgumentException('This manager email or username is already in use. Please choose a different one.');
         }
 
         if ($pin !== null && ! preg_match('/^\d{4,6}$/', $pin)) {
             throw new InvalidArgumentException('The PIN must be 4 to 6 digits.');
         }
+
+        if ($pin !== null) {
+            // Reject guessable PINs and PINs already used in this store:
+            // the till identifies a manager by PIN alone, so a shared
+            // PIN makes sales attribution (and fraud checks) ambiguous.
+            $weak = preg_match('/^(\d)\1+$/', $pin) === 1
+                || in_array($pin, ['1234', '12345', '123456', '654321', '012345', '121212', '112233'], true);
+            if ($weak) {
+                throw new InvalidArgumentException('This PIN is too easy to guess. Please choose a different PIN.');
+            }
+            $pinTaken = Manager::query()
+                ->where('store_id', $store->id)
+                ->whereNotNull('pin_hash')
+                ->get()
+                ->contains(static fn (Manager $m): bool => Hash::check($pin, (string) $m->pin_hash));
+            if ($pinTaken) {
+                throw new InvalidArgumentException('This PIN is already used by another manager in this store.');
+            }
+        } 
+
 
         $password ??= Str::password(16);
 

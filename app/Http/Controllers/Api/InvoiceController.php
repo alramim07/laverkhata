@@ -9,6 +9,7 @@ use App\Actions\Sale\CreateInvoice;
 use App\Actions\Stock\PostMovement;
 use App\Domain\Pricing\VatMode;
 use App\Http\Controllers\Controller;
+use App\Jobs\SendInvoiceSms;
 use App\Models\Customer;
 use App\Models\Notification;
 use App\Models\Owner;
@@ -41,16 +42,20 @@ final class InvoiceController extends Controller
     {
         $validated = $request->validate([
             'store_id' => ['required', 'string'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:500'],
         ]);
 
         $store = $this->resolveStore($request, $validated['store_id']);
         TenantContext::set($store);
 
         $branding = $this->brandingFor($store);
+        // Latest invoices only: loading every invoice ever sold (with
+        // items and payments) gets slower every month a shop trades.
         $invoices = SaleInvoice::query()
             ->where('store_id', $store->id)
             ->with(['customer', 'payments', 'items'])
             ->latest()
+            ->limit($validated['limit'] ?? 200)
             ->get()
             ->map(fn (SaleInvoice $invoice): array => [
                 ...$this->serializeInvoice($invoice),
@@ -124,18 +129,18 @@ final class InvoiceController extends Controller
             'remarks' => ['nullable', 'string'],
             'payment_method' => ['nullable', 'string', 'max:50'],
             'paid_amount' => ['nullable', 'numeric', 'min:0'],
-            'items' => ['nullable', 'array', 'min:1'],
+            'items' => ['nullable', 'array', 'min:1', 'max:200'],
             'items.*.imei' => ['nullable', 'string', 'required_without_all:items.*.product_id,items.*.serial'],
             'items.*.serial' => ['nullable', 'string', 'required_without_all:items.*.product_id,items.*.imei'],
             'items.*.product_id' => ['nullable', 'string', 'required_without_all:items.*.imei,items.*.serial'],
             'items.*.qty' => ['nullable', 'integer', 'min:1'],
             'items.*.warranty_months' => ['nullable', 'integer', 'min:0', 'max:120'],
-            'lines' => ['required_without:items', 'array', 'min:1'],
+            'lines' => ['required_without:items', 'array', 'min:1', 'max:200'],
             'lines.*.product_id' => ['required_with:lines', 'string'],
             'lines.*.quantity' => ['required_with:lines', 'integer', 'min:1'],
             'lines.*.serialized_unit_ids' => ['nullable', 'array'],
             'lines.*.serialized_unit_ids.*' => ['string'],
-            'payments' => ['required_without:payment_method', 'array', 'min:1'],
+            'payments' => ['required_without:payment_method', 'array', 'min:1', 'max:20'],
             'payments.*.method' => ['required_with:payments', 'string', 'max:50'],
             'payments.*.amount' => ['required_with:payments', 'numeric', 'min:0'],
             'discount' => ['nullable', 'numeric', 'min:0'],
@@ -269,7 +274,12 @@ final class InvoiceController extends Controller
         $customer ??= $customerId !== null ? Customer::query()->find($customerId) : null;
         $paidAmount = collect($payments)->sum(fn ($payment): float => (float) ($payment['amount'] ?? 0));
 
-        // Public invoice link + auto SMS to customer (never fails the invoice).
+        // Public invoice link + auto SMS to customer. The SMS itself
+        // is queued (SendInvoiceSms, after the response) so a slow or
+        // down gateway never delays or fails invoice creation; the
+        // job records sent/failed/skipped in sms_logs with retries.
+        // sms_status is therefore 'queued' here, or 'skipped' when
+        // there is no customer mobile to send to.
         $smsStatus = 'skipped';
         try {
             if (empty($invoice->public_token)) {
@@ -292,7 +302,9 @@ final class InvoiceController extends Controller
                         ],
                         $template,
                     );
-                    $smsStatus = app(SmsService::class)->send($owner, (string) $mobile, $message, $store->id, $invoice->id);
+                    SendInvoiceSms::dispatch($owner->id, (string) $mobile, $message, $store->id, $invoice->id)
+                        ->afterResponse();
+                    $smsStatus = 'queued';
                 }
             }
         } catch (\Throwable) {
@@ -321,23 +333,36 @@ final class InvoiceController extends Controller
             'company_name' => $this->brandingFor($store)['company_name'],
             'logo_url' => $this->brandingFor($store)['logo_url'],
             'store_name' => $store->name, 'store_retail_address' => $store->retail_address, 'store_email' => $store->email, 'store_phone' => $store->phone, 'branding' => $this->brandingFor($store),
-            'public_link' => url('/'.rawurlencode((string) $invoice->invoice_number)),
+            'public_link' => ! empty($invoice->invoice_number)
+                ? url('/'.rawurlencode((string) $invoice->invoice_number))
+                : null,
         ]], 201);
     }
 
     /**
-     * Public invoice view by invoice number (SMS link domain/INV-000001,
-     * no auth). Legacy secret-token links keep working. New invoice
-     * numbers are a global sequence (unique system-wide); legacy
-     * per-store duplicates may still exist: latest match wins.
-     * Returned invoices stay viewable with their status.
+     * Public invoice view by invoice number (SMS link
+     * domain/{invoice_number}, e.g. domain/INV-000001, no auth).
+     * Legacy domain/invoice/{public_token} links keep working too.
+     * Returned invoices stay viewable with their status, including
+     * while the POS subscription is expired: the customer receipt
+     * must keep working. Owner decision (2026-12-27): the short
+     * invoice-number link is the chosen format.
      */
     public function publicShow(string $token): JsonResponse
     {
-        $key = urldecode($token);
+        $key = trim(urldecode($token));
+        if ($key === '') {
+            return response()->json(['message' => 'Invoice not found.'], 404);
+        }
+        // Invoice numbers are globally unique for new invoices; legacy
+        // duplicates resolve latest-match-wins. A legacy public_token
+        // still resolves so old SMS links never break.
         $invoice = SaleInvoice::query()
             ->withoutGlobalScope(TenantScope::class)
-            ->where(fn ($q) => $q->where('invoice_number', $key)->orWhere('public_token', $key))
+            ->where(function ($query) use ($key): void {
+                $query->where('invoice_number', $key)
+                    ->orWhere('public_token', $key);
+            })
             ->with(['customer', 'payments', 'store', 'items.product', 'items.variant', 'items.serializedUnit'])
             ->latest()
             ->first();

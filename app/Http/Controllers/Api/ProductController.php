@@ -63,6 +63,8 @@ final class ProductController extends Controller
             'serial' => ['nullable', 'string', 'max:255'],
             'variant_name' => ['nullable', 'string', 'max:255'],
             'sku' => ['nullable', 'string', 'max:255'],
+        ], [], [
+            'sale_price' => 'MRP',
         ]);
 
         /** @var Owner $owner */

@@ -6,11 +6,16 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Owner;
+use App\Services\LicenseService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 final class BrandingController extends Controller
 {
+    public function __construct(private readonly LicenseService $license)
+    {
+    }
+
     public function show(Request $request): JsonResponse
     {
         $owner = $request->user();
@@ -32,6 +37,21 @@ final class BrandingController extends Controller
             'sms_alerts_enabled' => ['sometimes', 'boolean'],
         ]);
 
+        // Logo must be a raster data URL or an http(s) URL. Reject
+        // javascript:/data:text/html/SVG payloads (stored XSS surface
+        // when the logo is rendered or opened outside an <img>).
+        if (! empty($validated['logo_url'])) {
+            $logo = trim($validated['logo_url']);
+            $isRasterDataUrl = preg_match('#^data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=\s]+$#', $logo) === 1;
+            $isHttpUrl = preg_match('#^https?://[^\s]+$#i', $logo) === 1;
+            if (! $isRasterDataUrl && ! $isHttpUrl) {
+                return response()->json([
+                    'message' => 'The logo must be a PNG, JPG, WebP or GIF image.',
+                    'errors' => ['logo_url' => ['The logo must be a PNG, JPG, WebP or GIF image.']],
+                ], 422);
+            }
+        }
+
         $branding = is_array($owner->branding_json) ? $owner->branding_json : [];
         foreach (['company_name', 'logo_url'] as $key) {
             if (array_key_exists($key, $validated)) {
@@ -49,6 +69,10 @@ final class BrandingController extends Controller
             $owner->sms_alerts_enabled = (bool) $validated['sms_alerts_enabled'];
         }
         $owner->save();
+
+        // Keep the Laverkhata admin registration in sync with the
+        // company name / notification number (non-blocking).
+        $this->license->onBrandingSaved($owner);
 
         return response()->json(['data' => $this->present($owner->fresh())]);
     }

@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useEscapeClose } from '../hooks/useEscapeClose'
-import { api, type OwnerSummary } from '../api/client'
+import { api, resolveStoreId, type OwnerSummary } from '../api/client'
 
 interface StorePOSLayoutProps {
   children: ReactNode
@@ -11,6 +11,15 @@ interface StoredBranding {
   ownerName?: string
   storeName?: string
   logoPreview?: string | null
+}
+
+interface StoreNotification {
+  id: string
+  store_id?: string | null
+  type?: string | null
+  message?: string | null
+  read_at?: string | null
+  created_at?: string | null
 }
 
 function readBranding(): StoredBranding {
@@ -34,6 +43,7 @@ const NAV_ICON_PATHS: Record<string, string> = {
   Invoice: 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z',
   'Return Products': 'M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6',
   'Sell Report': 'M3 3v18h18M8 17v-6m5 6V7m5 10v-9',
+  'Expense Report': 'M9 7h6m-6 4h6m-3 3h.01M5 3h14a1 1 0 011 1v16l-3-2-3 2-3-2-3 2-3-2-2 1.5V4a1 1 0 011-1z',
 }
 
 function NavIcon({ label }: { label: string }) {
@@ -61,6 +71,15 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
   const [now, setNow] = useState(() => new Date())
   const [mobileOpen, setMobileOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
+  const [notifications, setNotifications] = useState<StoreNotification[]>([])
+  const [notifLoading, setNotifLoading] = useState(false)
+  const [notifError, setNotifError] = useState(false)
+  const unreadCount = notifications.filter((n) => !n.read_at).length
+  const notifRef = useRef<HTMLDivElement>(null)
+  // Cache the resolved store id per slug so polling does not re-resolve
+  // (for the owner that would mean an extra summary request every 30s).
+  const storeIdCacheRef = useRef<{ slug: string; id: string }>({ slug: '', id: '' })
+  const notifRequestRef = useRef(0)
   const [contactsOpen, setContactsOpen] = useState(true)
   const [branding, setBranding] = useState<StoredBranding>(() => readBranding())
   // Real Store Name from the store record (e.g. "Main Store"), never the
@@ -123,6 +142,124 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
     }
   }, [storeSlug])
 
+  // Store notifications, wired like the owner AppShell bell but scoped to
+  // this one store: GET /api/v1/notifications requires a store_id (the id,
+  // not the slug). resolveStoreId covers both audiences — a manager gets
+  // their own store id, the Super Admin viewing a store gets that store's
+  // id (the backend then returns the owner-audience notifications for it).
+  const loadNotifications = useCallback(async () => {
+    if (!storeSlug) return
+    const requestId = ++notifRequestRef.current
+    setNotifLoading(true)
+    try {
+      let storeId =
+        storeIdCacheRef.current.slug === storeSlug ? storeIdCacheRef.current.id : ''
+      if (!storeId) {
+        storeId = await resolveStoreId(storeSlug)
+        if (storeId) storeIdCacheRef.current = { slug: storeSlug, id: storeId }
+      }
+      if (!storeId) throw new Error('Store not found')
+      const res = await api<{ data?: StoreNotification[] } | StoreNotification[]>(
+        `/api/v1/notifications?store_id=${encodeURIComponent(storeId)}`,
+      )
+      if (requestId !== notifRequestRef.current) return
+      const list = (Array.isArray(res) ? res : (res.data ?? [])).map((n) => ({
+        ...n,
+        store_id: n.store_id || storeId,
+      }))
+      list.sort((a, b) =>
+        String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')),
+      )
+      setNotifications(list)
+      setNotifError(false)
+    } catch {
+      if (requestId === notifRequestRef.current) setNotifError(true)
+    } finally {
+      if (requestId === notifRequestRef.current) setNotifLoading(false)
+    }
+  }, [storeSlug])
+
+  useEffect(() => {
+    setNotifications([])
+    setNotifOpen(false)
+    void loadNotifications()
+    const timer = window.setInterval(() => void loadNotifications(), 30000)
+    const onFocus = () => void loadNotifications()
+    window.addEventListener('focus', onFocus)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [loadNotifications])
+
+  // Close the dropdown on an outside click (Escape is handled above).
+  useEffect(() => {
+    if (!notifOpen) return
+    const onPointerDown = (event: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
+        setNotifOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    return () => document.removeEventListener('mousedown', onPointerDown)
+  }, [notifOpen])
+
+  async function openNotification(notification: StoreNotification) {
+    if (!notification.read_at) {
+      setNotifications((prev) =>
+        prev.map((n) =>
+          n.id === notification.id ? { ...n, read_at: new Date().toISOString() } : n,
+        ),
+      )
+      const storeId = notification.store_id || storeIdCacheRef.current.id
+      if (storeId) {
+        try {
+          await api(
+            `/api/v1/notifications/${encodeURIComponent(notification.id)}/read?store_id=${encodeURIComponent(storeId)}`,
+            { method: 'POST' },
+          )
+        } catch {
+          // Keep the optimistic read state; next poll reconciles.
+        }
+      }
+    }
+    setNotifOpen(false)
+    const storeBase = `/${storeSlug || 'store'}`
+    const type = notification.type ?? ''
+    if (type === 'purchase_approved' || type === 'purchase_rejected') {
+      navigate(`${storeBase}/purchases`)
+    } else if (type === 'purchase_pending') {
+      // Owner-audience type (Super Admin in store view): confirm page.
+      // A manager should not normally see it; keep them in their store.
+      navigate(
+        localStorage.getItem('laverkhata.role') === 'manager'
+          ? `${storeBase}/purchases`
+          : '/confirm-purchases',
+      )
+    } else if (type.includes('return')) {
+      navigate(`${storeBase}/return-products`)
+    } else if (type.includes('invoice') || type.includes('sale')) {
+      navigate(`${storeBase}/invoices`)
+    } else if (type.includes('payment')) {
+      navigate(`${storeBase}/payments`)
+    } else if (type.includes('expense')) {
+      navigate(`${storeBase}/expenses`)
+    } else if (
+      type.includes('product') ||
+      type.includes('stock') ||
+      type.includes('purchase')
+    ) {
+      navigate(type.includes('purchase') ? `${storeBase}/purchases` : `${storeBase}/products`)
+    } else if (
+      type.includes('contact') ||
+      type.includes('customer') ||
+      type.includes('supplier')
+    ) {
+      navigate(`${storeBase}/contacts`)
+    }
+    // Unknown types: just mark read and close, like the owner bell.
+  }
+
   function handleLogout() {
     const isManager = localStorage.getItem('laverkhata.role') === 'manager'
     localStorage.removeItem('laverkhata.token')
@@ -145,6 +282,7 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
     { to: `${base}/invoices`, label: 'Invoice' },
     { to: `${base}/return-products`, label: 'Return Products' },
     { to: `${base}/sell-report`, label: 'Sell Report' },
+    { to: `${base}/expenses`, label: 'Expense Report' },
   ]
 
   const renderSidebar = (expanded: boolean) => (
@@ -335,21 +473,70 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
               </div>
 
               <div className="flex items-center gap-3">
-                <div className="relative">
+                <div className="relative" ref={notifRef}>
                   <button
                     type="button"
-                    onClick={() => setNotifOpen((o) => !o)}
-                    className="flex h-10 w-10 items-center justify-center rounded-full border border-white/80 bg-white/70 text-brand-deep shadow-sm hover:bg-white transition"
-                    aria-label="Notifications"
+                    onClick={() => {
+                      setNotifOpen((o) => !o)
+                      if (!notifOpen) void loadNotifications()
+                    }}
+                    className="relative flex h-10 w-10 items-center justify-center rounded-full border border-white/80 bg-white/70 text-brand-deep shadow-sm hover:bg-white transition"
+                    aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+                    aria-expanded={notifOpen}
                   >
                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
                     </svg>
+                    {unreadCount > 0 ? (
+                      <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-accent-coral px-1 text-[11px] font-bold text-white shadow">
+                        {unreadCount > 99 ? '99+' : unreadCount}
+                      </span>
+                    ) : null}
                   </button>
                   {notifOpen ? (
-                    <div className="absolute right-0 mt-2 w-72 rounded-2xl border border-white/80 bg-white/95 backdrop-blur-xl p-4 shadow-xl z-50">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary mb-2">Notifications</p>
-                      <p className="text-xs text-text-muted">No new notifications.</p>
+                    <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-white/80 bg-white/95 backdrop-blur-xl p-4 shadow-xl z-50">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary mb-2">
+                        Notifications{unreadCount > 0 ? ` (${unreadCount} unread)` : ''}
+                      </p>
+                      {notifications.length === 0 ? (
+                        <p className="text-xs text-text-muted">
+                          {notifLoading
+                            ? 'Loading notifications…'
+                            : notifError
+                              ? 'Could not load notifications.'
+                              : 'No new notifications.'}
+                        </p>
+                      ) : (
+                        <ul className="max-h-96 space-y-1 overflow-y-auto">
+                          {notifications.map((notification) => (
+                            <li key={`${notification.store_id ?? ''}-${notification.id}`}>
+                              <button
+                                type="button"
+                                onClick={() => void openNotification(notification)}
+                                className={`block w-full rounded-xl px-3 py-2 text-left transition hover:bg-brand-primary/10 ${
+                                  notification.read_at ? '' : 'bg-brand-primary/10'
+                                }`}
+                              >
+                                <span className="flex items-start gap-2">
+                                  {!notification.read_at ? (
+                                    <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-accent-coral" aria-hidden="true" />
+                                  ) : null}
+                                  <span className="min-w-0">
+                                    <span className="block text-sm text-ink-dark">
+                                      {notification.message || 'Notification'}
+                                    </span>
+                                    {notification.created_at ? (
+                                      <span className="mt-0.5 block text-[11px] text-text-muted">
+                                        {new Date(notification.created_at).toLocaleString()}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
                   ) : null}
                 </div>

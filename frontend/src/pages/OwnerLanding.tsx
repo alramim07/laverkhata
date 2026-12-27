@@ -14,6 +14,17 @@ const emptySummary: OwnerSummary = {
   sales: '0.0000',
   expenses: '0.0000',
   deleted_products: 0,
+  report: {
+    period: 'daily',
+    period_start: '',
+    period_end: '',
+    stock_purchased_amount: '0.0000',
+    sales_amount: '0.0000',
+    expenses_amount: '0.0000',
+    cogs_amount: '0.0000',
+    total_profit: '0.0000',
+    profit_note: 'Total Profit = Sales - COGS - Expenses.',
+  },
   today_sales: '0.0000',
   today_expenses: '0.0000',
   today_deleted_products: 0,
@@ -29,7 +40,7 @@ export default function OwnerLanding() {
   const [error, setError] = useState<string | null>(null)
   const [contactNumber, setContactNumber] = useState<string | null>(null)
   const [showUpgrade, setShowUpgrade] = useState(false)
-  const [period, setPeriod] = useState<'daily' | 'monthly'>('daily')
+  const [period, setPeriod] = useState<'daily' | 'monthly' | 'yearly'>('daily')
   const [reportStoreId, setReportStoreId] = useState('')
   const [addStoreOpen, setAddStoreOpen] = useState(false)
   const [newStoreName, setNewStoreName] = useState('')
@@ -53,7 +64,8 @@ export default function OwnerLanding() {
     }
   }, [summary.store_list, reportStoreId])
 
-  const periodPrefix = period === 'monthly' ? "This Month's" : "Today's"
+  const periodPrefix = period === 'yearly' ? "This Year's" : period === 'monthly' ? "This Month's" : "Today's"
+  const report = summary.report
   const storesTotalPages = Math.max(1, Math.ceil(summary.store_list.length / PAGE_SIZE))
   const safeStoresPage = Math.min(Math.max(1, storesPage), storesTotalPages)
   const paginatedStores = summary.store_list.slice((safeStoresPage - 1) * PAGE_SIZE, safeStoresPage * PAGE_SIZE)
@@ -68,9 +80,9 @@ export default function OwnerLanding() {
     }
   })
 
-  async function loadSummary(targetPeriod: 'daily' | 'monthly' = period, isRefresh = false) {
+  async function loadSummary(targetPeriod: 'daily' | 'monthly' | 'yearly' = period, isRefresh = false) {
     try {
-      // First load shows the page Loading; switching Daily/Monthly only
+      // First load shows the page Loading; switching Daily/Monthly/Yearly only
       // refreshes the cards quietly, without a Loading label in Stores.
       if (isRefresh) setRefreshing(true)
       else setLoading(true)
@@ -170,7 +182,7 @@ export default function OwnerLanding() {
             Add Store
           </button>
           <div className="flex rounded-xl border border-white/80 bg-white/65 backdrop-blur-xl p-1 shadow-sm" role="tablist" aria-label="Report period">
-            {(['daily', 'monthly'] as const).map((option) => (
+            {(['daily', 'monthly', 'yearly'] as const).map((option) => (
               <button
                 key={option}
                 type="button"
@@ -213,6 +225,37 @@ export default function OwnerLanding() {
             value={String(summary.deleted_products ?? summary.today_deleted_products ?? 0)}
             to="/deleted-products"
           />
+        </section>
+
+        <section className={`mb-8 transition-opacity ${refreshing ? 'opacity-60' : ''}`}>
+          <div className="mb-4">
+            <h2 className="text-xl font-semibold text-ink-dark">Business Report</h2>
+            <p className="mt-1 text-sm text-text-muted">
+              {periodPrefix} stock purchase, sales, expenses and profit.
+            </p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard
+              label={`${periodPrefix} Stock Purchased`}
+              value={formatMoney(report?.stock_purchased_amount ?? summary.stock_purchased_amount ?? '0')}
+            />
+            <StatCard
+              label={`${periodPrefix} Sales`}
+              value={formatMoney(report?.sales_amount ?? summary.sales_amount ?? summary.sales ?? summary.today_sales)}
+            />
+            <StatCard
+              label={`${periodPrefix} Expenses`}
+              value={formatMoney(report?.expenses_amount ?? summary.expenses_amount ?? summary.expenses ?? summary.today_expenses)}
+            />
+            <StatCard
+              label={`${periodPrefix} Total Profit`}
+              value={formatMoney(report?.total_profit ?? summary.total_profit ?? '0')}
+            />
+          </div>
+          <p className="mt-3 text-xs text-text-muted">
+            {report?.profit_note ?? summary.profit_note ?? 'Total Profit = Sales - COGS - Expenses.'}
+            {' '}Stock Purchased is your Stock Purchase invoice total for this period.
+          </p>
         </section>
 
         <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)]">

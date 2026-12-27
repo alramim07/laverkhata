@@ -95,6 +95,10 @@ final class WarrantyController extends Controller
 
         $query = SaleItem::query()
             ->where('store_id', $store->id)
+            // Returned/void/cancelled invoices carry no live warranty.
+            ->whereHas('invoice', static function ($invoiceQuery): void {
+                $invoiceQuery->whereNotIn('status', ['returned', 'void', 'voided', 'cancelled']);
+            })
             ->whereNotNull('warranty_end_date')
             ->with(['product', 'serializedUnit', 'invoice.customer'])
             ->latest('created_at');

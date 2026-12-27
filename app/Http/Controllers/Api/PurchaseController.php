@@ -36,9 +36,11 @@ final class PurchaseController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $this->authorizeOwner($request);
         $storeId = (string) $request->query('store_id', '');
-        [$owner, $store] = $this->resolveOwnedStore($request, $storeId);
+        // Owner: any of their stores. Manager: forced to their own store,
+        // so their Pending/Rejected and Purchase Confirm lists load and a
+        // tampered store_id can never read another store's purchases.
+        [, $store] = $this->resolveActorStore($request, $storeId);
         TenantContext::set($store);
 
         $purchases = Purchase::query()
@@ -52,9 +54,10 @@ final class PurchaseController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        $this->authorizeOwner($request);
         $validated = $request->validate([
-            'store_id' => ['required', 'string'],
+            // Required for the owner; a manager's store is forced to their
+            // own store below, whatever store_id they send.
+            'store_id' => ['nullable', 'string'],
             'supplier_name' => ['required', 'string', 'max:255'],
             'expected_quantity' => ['nullable', 'integer', 'min:0'],
             'invoice_no' => ['nullable', 'string', 'max:255'],
@@ -65,7 +68,7 @@ final class PurchaseController extends Controller
             'items.*.brand_id' => ['nullable', 'string', 'max:255'],
         ]);
 
-        [$owner, $store] = $this->resolveOwnedStore($request, $validated['store_id']);
+        [$owner, $store] = $this->resolveActorStore($request, (string) ($validated['store_id'] ?? ''));
         TenantContext::set($store);
 
         $purchase = $this->createDraft->handle($owner, $store, $validated);
@@ -84,6 +87,18 @@ final class PurchaseController extends Controller
             $purchase->save();
         }
 
+        // A saved purchase is a request for Super Admin confirmation:
+        // pending_approval shows in the manager's Pending/Rejected List
+        // and the owner's Confirm Store Purchase. No stock is posted
+        // here; products enter the store stock only when the owner
+        // approves (ApprovePurchase -> ReceivePurchaseStock), and until
+        // then they remain in the owner's inventory/distribution side.
+        $purchase = $this->submitPurchase->handle($purchase);
+
+        if (! $request->user() instanceof Owner) {
+            $this->notifyOwnerPurchasePending($owner, $store, $purchase);
+        }
+
         return response()->json(['data' => $this->payload($purchase)], 201);
     }
 
@@ -96,6 +111,17 @@ final class PurchaseController extends Controller
 
         $updated = $this->runTransition(fn () => $this->submitPurchase->handle($purchase));
 
+        // A manager submitting a draft is the same Super Admin approval
+        // request as store(); notify the owner here too. (A purchase
+        // already submitted via store() cannot transition again, so
+        // this cannot duplicate that notification.)
+        if (! $request->user() instanceof Owner) {
+            $owner = Owner::query()->find($store->owner_id);
+            if ($owner !== null) {
+                $this->notifyOwnerPurchasePending($owner, $store, $updated);
+            }
+        }
+
         return response()->json(['data' => $this->payload($updated)]);
     }
 
@@ -107,14 +133,7 @@ final class PurchaseController extends Controller
 
         $updated = $this->runTransition(fn () => $this->approvePurchase->handle($owner, $purchase));
 
-        // Notify the store manager(s) that the purchase was approved.
-        Notification::query()->create([
-            'owner_id' => $owner->id,
-            'store_id' => $store->id,
-            'type' => 'purchase_approved',
-            'message' => 'Purchase '.($updated->invoice_no ?: $updated->id)." approved by Super Admin for {$store->name}. Products added to stock.",
-            'meta_json' => ['audience' => 'manager', 'purchase_id' => $updated->id, 'invoice_no' => $updated->invoice_no],
-        ]);
+        $this->notifyManagerPurchaseDecision($owner, $store, $updated, true);
 
         return response()->json(['data' => $this->payload($updated)]); 
     }
@@ -129,14 +148,7 @@ final class PurchaseController extends Controller
 
         $updated = $this->runTransition(fn () => $this->rejectPurchase->handle($owner, $purchase, $reason));
 
-        // Notify the store manager(s) that the purchase was rejected.
-        Notification::query()->create([
-            'owner_id' => $owner->id,
-            'store_id' => $store->id,
-            'type' => 'purchase_rejected',
-            'message' => 'Purchase '.($updated->invoice_no ?: $updated->id)." rejected by Super Admin for {$store->name}. Remarks: {$reason}",
-            'meta_json' => ['audience' => 'manager', 'purchase_id' => $updated->id, 'invoice_no' => $updated->invoice_no, 'reason' => $reason],
-        ]);
+        $this->notifyManagerPurchaseDecision($owner, $store, $updated, false, $reason);
 
         return response()->json(['data' => $this->payload($updated)]); 
     }
@@ -162,7 +174,73 @@ final class PurchaseController extends Controller
 
         $updated = $this->runTransition(fn () => $this->finalizeReceipt->handle($owner, $purchase));
 
+        // No second manager notification here: finalize is only the
+        // closing step after receipt, and approve() already notified
+        // the store manager that the purchase was approved and stocked.
         return response()->json(['data' => $this->payload($updated)]);
+    }
+
+    /**
+     * Manager-audience notification for a Super Admin approve/reject
+     * decision on that store's purchase, e.g. "Your purchase for Main
+     * Store (Invoice INV-1) was approved by Super Admin. Products have
+     * been added to stock." The invoice number is included when the
+     * purchase has one; the real store name is always included.
+     */
+    private function notifyManagerPurchaseDecision(Owner $owner, Store $store, Purchase $purchase, bool $approved, ?string $reason = null): void
+    {
+        $invoice = trim((string) ($purchase->invoice_no ?? ''));
+        $subject = "Your purchase for {$store->name}".($invoice !== '' ? " (Invoice {$invoice})" : '');
+
+        $message = $approved
+            ? "{$subject} was approved by Super Admin. Products have been added to stock."
+            : "{$subject} was rejected by Super Admin. Remarks: ".($reason ?: 'Rejected by Super Admin');
+
+        Notification::query()->create([
+            'owner_id' => $owner->id,
+            'store_id' => $store->id,
+            'type' => $approved ? 'purchase_approved' : 'purchase_rejected',
+            'message' => $message,
+            'meta_json' => [
+                'audience' => 'manager',
+                'purchase_id' => $purchase->id,
+                'invoice_no' => $purchase->invoice_no,
+                'store_name' => $store->name,
+                'reason' => $approved ? null : $reason,
+            ],
+        ]);
+    }
+
+    /**
+     * Owner-audience notification for a manager purchase request, e.g.
+     * "Main Store add 1 Product sent for Super Admin approval."
+     * Uses the real store name, never the slug.
+     */
+    private function notifyOwnerPurchasePending(Owner $owner, Store $store, Purchase $purchase): void
+    {
+        $items = is_array($purchase->items_json) ? $purchase->items_json : [];
+        $count = count($items);
+        if ($count === 0) {
+            $count = (int) ($purchase->expected_quantity ?? 0);
+        }
+
+        $message = $count > 0
+            ? "{$store->name} add {$count} ".($count === 1 ? 'Product' : 'Products').' sent for Super Admin approval.'
+            : "{$store->name} sent Products for Super Admin approval.";
+
+        Notification::query()->create([
+            'owner_id' => $owner->id,
+            'store_id' => $store->id,
+            'type' => 'purchase_pending',
+            'message' => $message,
+            'meta_json' => [
+                'audience' => 'owner',
+                'purchase_id' => $purchase->id,
+                'invoice_no' => $purchase->invoice_no,
+                'store_name' => $store->name,
+                'product_count' => $count,
+            ],
+        ]);
     }
 
     /**
@@ -201,11 +279,36 @@ final class PurchaseController extends Controller
         }
     }
 
-    private function authorizeOwner(Request $request): void
+    /**
+     * Owner acts on a store they own (store_id required); a manager is
+     * always forced to their own store, ignoring any supplied store_id.
+     *
+     * @return array{0:Owner,1:Store}
+     */
+    private function resolveActorStore(Request $request, string $storeId): array
     {
-        if (! $request->user() instanceof Owner) {
+        $user = $request->user();
+        if ($user instanceof Owner) {
+            if ($storeId === '') {
+                abort(422, 'The store id field is required.');
+            }
+
+            return $this->resolveOwnedStore($request, $storeId);
+        }
+
+        if ($user === null || empty($user->store_id)) {
             abort(403);
         }
+        $store = Store::query()->find($user->store_id);
+        if ($store === null) {
+            abort(403);
+        }
+        $owner = Owner::query()->find($store->owner_id);
+        if ($owner === null) {
+            abort(403);
+        }
+
+        return [$owner, $store];
     }
 
     /**

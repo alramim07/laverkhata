@@ -40,11 +40,24 @@ final class SmsSettingController extends Controller
             'enabled' => array_key_exists('enabled', $validated) ? (bool) $validated['enabled'] : $current['enabled'],
             'provider' => $validated['provider'] ?? $current['provider'],
             'api_url' => array_key_exists('api_url', $validated) ? $validated['api_url'] : $current['api_url'],
-            // Empty api_key keeps the existing one (GET never returns it in full).
-            'api_key' => ! empty($validated['api_key']) ? $validated['api_key'] : $current['api_key'],
+            // Empty api_key keeps the existing one (GET never returns it
+            // in full). Stored encrypted, never plaintext; saving also
+            // migrates a legacy plaintext key to encrypted form.
+            'api_key' => SmsService::encryptApiKey(
+                ! empty($validated['api_key']) ? $validated['api_key'] : $current['api_key']
+            ),
             'sender_id' => array_key_exists('sender_id', $validated) ? $validated['sender_id'] : $current['sender_id'],
             'message_template' => ! empty($validated['message_template']) ? $validated['message_template'] : $current['message_template'],
         ];
+
+        // SSRF guard: a custom gateway URL must be a public https URL.
+        if ($settings['provider'] === 'custom'
+            && ! SmsService::isSafeCustomUrl($settings['api_url'])) {
+            return response()->json([
+                'message' => 'The custom SMS API URL must be a public https URL.',
+                'errors' => ['api_url' => ['The custom SMS API URL must be a public https URL.']],
+            ], 422);
+        }
 
         $owner->sms_settings_json = $settings;
         $owner->save();

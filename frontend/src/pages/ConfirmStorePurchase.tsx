@@ -183,7 +183,13 @@ export default function ConfirmStorePurchase() {
           ).catch(() => [])
           const list = Array.isArray(res) ? res : (res.data ?? [])
           for (const p of list) {
-            if (!p.status || p.status === 'pending' || p.status === 'draft' || p.status === 'submitted') {
+            if (
+              !p.status ||
+              p.status === 'pending' ||
+              p.status === 'pending_approval' ||
+              p.status === 'draft' ||
+              p.status === 'submitted'
+            ) {
               all.push({ ...p, store_id: store.id, store_name: store.name })
             }
           }
@@ -402,8 +408,8 @@ export default function ConfirmStorePurchase() {
                             <th className="pb-2 pr-3">Color</th>
                             <th className="pb-2 pr-3">IMEI</th>
                             <th className="pb-2 pr-3">Qty</th>
-                            <th className="pb-2 pr-3">Cost</th>
-                            <th className="pb-2 pr-3">Sale</th>
+                            <th className="pb-2 pr-3">Purchase Price</th>
+                            <th className="pb-2 pr-3">MRP</th>
                             <th className="pb-2">Status</th>
                           </tr>
                         </thead>
@@ -462,8 +468,8 @@ export default function ConfirmStorePurchase() {
                             <th className="pb-2 pr-3">Color</th>
                             <th className="pb-2 pr-3">IMEI</th>
                             <th className="pb-2 pr-3">Qty</th>
-                            <th className="pb-2 pr-3">Cost</th>
-                            <th className="pb-2 pr-3">Sale</th>
+                            <th className="pb-2 pr-3">Purchase Price</th>
+                            <th className="pb-2 pr-3">MRP</th>
                             <th className="pb-2">Status</th>
                           </tr>
                         </thead>

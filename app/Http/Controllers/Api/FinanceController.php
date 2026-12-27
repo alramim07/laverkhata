@@ -14,7 +14,9 @@ use App\Models\Owner;
 use App\Models\PaymentAccount;
 use App\Models\Store;
 use App\Tenancy\TenantContext;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
 
@@ -26,40 +28,160 @@ final class FinanceController extends Controller
     ) {
     }
 
+    /**
+     * GET /api/v1/expenses?store_id=&period=monthly|yearly&month=YYYY-MM&year=YYYY
+     *
+     * Approved expenses only. A manager is always forced to their own
+     * store; an owner must pass one of their own store ids. Entries are
+     * the selected calendar month; yearly is the 12-month breakdown of
+     * the selected calendar year. Both are always returned so the page
+     * can switch Monthly/Yearly without a second shape.
+     */
     public function indexExpenses(Request $request): JsonResponse
     {
-        $store = $this->resolveStore($request, (string) $request->query('store_id', ''));
+        $validated = $request->validate([
+            'store_id' => ['nullable', 'string'],
+            'period' => ['nullable', 'in:monthly,yearly'],
+            'month' => ['nullable', 'date_format:Y-m'],
+            'year' => ['nullable', 'integer', 'min:2000', 'max:2100'],
+        ]);
+
+        $user = $request->user();
+        $storeId = $user instanceof Manager
+            ? (string) $user->store_id
+            : (string) ($validated['store_id'] ?? '');
+        $store = $this->resolveStore($request, $storeId);
+        if ($user instanceof Manager && (string) $store->owner_id !== (string) $user->owner_id) {
+            abort(403);
+        }
         TenantContext::set($store);
 
-        $expenses = Expense::query()
-            ->where('store_id', $store->id)
-            ->latest()
-            ->paginate(50);
+        $period = $validated['period'] ?? 'monthly';
+        $monthStart = isset($validated['month'])
+            ? Carbon::createFromFormat('Y-m-d', $validated['month'].'-01')->startOfMonth()
+            : now()->startOfMonth();
+        $year = isset($validated['year']) ? (int) $validated['year'] : (int) $monthStart->year;
 
-        return response()->json(['data' => $expenses->items()]);
+        $hasExpenseDate = Schema::hasColumn('expenses', 'expense_date');
+        $dateExpr = $hasExpenseDate ? 'COALESCE(expense_date, DATE(created_at))' : 'DATE(created_at)';
+
+        $base = fn () => Expense::query()
+            ->where('store_id', $store->id)
+            ->where('status', 'approved');
+
+        $monthExpenses = $base()
+            ->whereRaw("{$dateExpr} BETWEEN ? AND ?", [
+                $monthStart->toDateString(),
+                $monthStart->copy()->endOfMonth()->toDateString(),
+            ])
+            ->orderByRaw("{$dateExpr} DESC")
+            ->latest()
+            ->get();
+
+        // Aggregated in PHP so the query stays portable (MySQL/SQLite).
+        $yearExpenses = $base()
+            ->whereRaw("{$dateExpr} BETWEEN ? AND ?", ["{$year}-01-01", "{$year}-12-31"])
+            ->get();
+        $byMonth = [];
+        foreach ($yearExpenses as $expense) {
+            $m = (int) $this->expenseDate($expense)->format('n');
+            $byMonth[$m]['amount'] = ($byMonth[$m]['amount'] ?? 0.0) + (float) $expense->amount;
+            $byMonth[$m]['count'] = ($byMonth[$m]['count'] ?? 0) + 1;
+        }
+
+        $yearly = [];
+        $yearlyTotal = 0.0;
+        for ($m = 1; $m <= 12; $m++) {
+            $amount = $byMonth[$m]['amount'] ?? 0.0;
+            $yearlyTotal += $amount;
+            $yearly[] = [
+                'month' => $m,
+                'month_name' => Carbon::create($year, $m, 1)->format('F'),
+                'amount' => number_format($amount, 2, '.', ''),
+                'count' => $byMonth[$m]['count'] ?? 0,
+            ];
+        }
+
+        $names = $this->expenseCreatorNames($monthExpenses);
+        $entries = $monthExpenses->map(fn (Expense $expense): array => $this->expenseEntry($expense, $names))->values();
+
+        return response()->json(['data' => [
+            'store_id' => $store->id,
+            'period' => $period,
+            'month' => $monthStart->format('Y-m'),
+            'year' => $year,
+            'entries' => $entries,
+            'monthly_total' => number_format((float) $monthExpenses->sum(fn (Expense $e) => (float) $e->amount), 2, '.', ''),
+            'yearly' => $yearly,
+            'yearly_total' => number_format($yearlyTotal, 2, '.', ''),
+        ]]);
     }
 
+    /**
+     * POST /api/v1/expenses {store_id, cause, amount}
+     *
+     * `title` and legacy `category` are accepted as aliases of `cause`.
+     * A manager is forced to their own store; an owner may use any of
+     * their own stores. New entries are approved immediately (manager
+     * and owner alike), so they count in reports right away; the old
+     * approve/reject endpoints remain for legacy pending rows.
+     */
     public function storeExpense(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'store_id' => ['required', 'string'],
-            'category' => ['required', 'string', 'max:100'],
-            'amount' => ['required', 'numeric', 'min:0'],
+            'store_id' => ['nullable', 'string'],
+            'cause' => ['nullable', 'string', 'max:255'],
+            'title' => ['nullable', 'string', 'max:255'],
+            'category' => ['nullable', 'string', 'max:255'],
+            'amount' => ['required', 'numeric', 'gt:0'],
+            'expense_date' => ['nullable', 'date_format:Y-m-d'],
             'receipt_ref' => ['nullable', 'string', 'max:100'],
         ]);
 
-        $store = $this->resolveStore($request, $validated['store_id']);
+        $cause = trim((string) ($validated['cause'] ?? $validated['title'] ?? $validated['category'] ?? ''));
+        if ($cause === '') {
+            return response()->json([
+                'message' => 'The cause field is required.',
+                'errors' => ['cause' => ['The cause field is required.']],
+            ], 422);
+        }
+
+        $user = $request->user();
+        $storeId = $user instanceof Manager
+            ? (string) $user->store_id
+            : (string) ($validated['store_id'] ?? '');
+        $store = $this->resolveStore($request, $storeId);
+        if ($user instanceof Manager && (string) $store->owner_id !== (string) $user->owner_id) {
+            abort(403);
+        }
         TenantContext::set($store);
 
-        $expense = Expense::query()->create([
+        $attributes = [
             'owner_id' => $store->owner_id,
             'store_id' => $store->id,
-            'category' => $validated['category'],
+            // `category` is the legacy NOT NULL column; keep it in sync.
+            'category' => $cause,
             'amount' => $validated['amount'],
             'receipt_ref' => $validated['receipt_ref'] ?? null,
-            'submitted_by' => (string) $request->user()->getAuthIdentifier(),
-            'status' => 'pending',
-        ]);
+            'submitted_by' => (string) $user->getAuthIdentifier(),
+            'status' => 'approved',
+            'approved_by' => $user instanceof Owner ? (string) $user->getAuthIdentifier() : null,
+        ];
+        // Only write the new columns once the migration has run.
+        if (Schema::hasColumn('expenses', 'cause')) {
+            $attributes['cause'] = $cause;
+        }
+        if (Schema::hasColumn('expenses', 'expense_date')) {
+            $attributes['expense_date'] = $validated['expense_date'] ?? now()->toDateString();
+        }
+        if (Schema::hasColumn('expenses', 'created_by')) {
+            $attributes['created_by'] = (string) $user->getAuthIdentifier();
+        }
+        if (Schema::hasColumn('expenses', 'created_by_type')) {
+            $attributes['created_by_type'] = $user instanceof Manager ? 'manager' : 'owner';
+        }
+
+        $expense = Expense::query()->create($attributes);
 
         return response()->json(['data' => $this->expensePayload($expense)], 201);
     }
@@ -315,16 +437,84 @@ final class FinanceController extends Controller
      */
     private function expensePayload(Expense $expense): array
     {
+        $names = $this->expenseCreatorNames(collect([$expense]));
+
         return [
-            'id' => $expense->id,
+            ...$this->expenseEntry($expense, $names),
             'category' => $expense->category,
-            'amount' => $expense->amount,
             'receipt_ref' => $expense->receipt_ref,
-            'status' => $expense->status,
             'submitted_by' => $expense->submitted_by,
             'approved_by' => $expense->approved_by,
             'rejection_reason' => $expense->rejection_reason,
         ];
+    }
+
+    /**
+     * @param array<string,string> $names creator id => display name
+     * @return array<string,mixed>
+     */
+    private function expenseEntry(Expense $expense, array $names): array
+    {
+        $cause = $expense->cause ?? $expense->category;
+        $createdBy = $expense->created_by ?? $expense->submitted_by;
+
+        return [
+            'id' => $expense->id,
+            'cause' => $cause,
+            'title' => $cause,
+            'amount' => number_format((float) $expense->amount, 2, '.', ''),
+            'expense_date' => $this->expenseDate($expense)->toDateString(),
+            'store_id' => $expense->store_id,
+            'owner_id' => $expense->owner_id,
+            'created_by' => $createdBy,
+            'created_by_type' => $expense->created_by_type ?? null,
+            'created_by_name' => $names[(string) $createdBy] ?? 'Unknown',
+            'status' => $expense->status,
+            'created_at' => $expense->created_at?->toIso8601String(),
+        ];
+    }
+
+    private function expenseDate(Expense $expense): Carbon
+    {
+        if (! empty($expense->expense_date)) {
+            $value = $expense->expense_date;
+            if (is_string($value)) {
+                return Carbon::parse($value);
+            }
+
+            return Carbon::parse($value->format('Y-m-d'));
+        }
+        if ($expense->created_at) {
+            return Carbon::parse($expense->created_at->toDateTimeString());
+        }
+
+        return now();
+    }
+
+    /**
+     * @param iterable<Expense> $expenses
+     * @return array<string,string> creator id => display name
+     */
+    private function expenseCreatorNames(iterable $expenses): array
+    {
+        $ids = collect($expenses)
+            ->map(fn (Expense $e) => (string) ($e->created_by ?? $e->submitted_by))
+            ->filter()
+            ->unique()
+            ->values();
+        if ($ids->isEmpty()) {
+            return [];
+        }
+
+        $names = [];
+        foreach (Manager::query()->whereIn('id', $ids)->get(['id', 'name']) as $manager) {
+            $names[(string) $manager->id] = $manager->name;
+        }
+        foreach (Owner::query()->whereIn('id', $ids)->get(['id', 'name']) as $owner) {
+            $names[(string) $owner->id] = $owner->name;
+        }
+
+        return $names;
     }
 
     /**

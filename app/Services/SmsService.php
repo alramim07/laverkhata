@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Models\Owner;
 use App\Models\SmsLog;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -31,7 +32,7 @@ final class SmsService
                 ? $raw['provider']
                 : 'bulksmsbd',
             'api_url' => $raw['api_url'] ?? null,
-            'api_key' => $raw['api_key'] ?? null,
+            'api_key' => self::decryptApiKey($raw['api_key'] ?? null),
             'sender_id' => $raw['sender_id'] ?? null,
             'message_template' => ! empty($raw['message_template']) ? $raw['message_template'] : self::DEFAULT_TEMPLATE,
         ];
@@ -40,6 +41,88 @@ final class SmsService
     /**
      * @return string sent|failed|skipped
      */
+    /**
+     * API keys are stored encrypted (APP_KEY), never in plaintext.
+     * Legacy plaintext values still read back and are re-encrypted on
+     * the next settings save.
+     */
+    public static function encryptApiKey(?string $apiKey): ?string
+    {
+        return $apiKey === null || $apiKey === '' ? null : Crypt::encryptString($apiKey);
+    }
+
+    private static function decryptApiKey(mixed $stored): ?string
+    {
+        if (! is_string($stored) || $stored === '') {
+            return null;
+        }
+        try {
+            return Crypt::decryptString($stored);
+        } catch (Throwable) {
+            return $stored; // legacy plaintext, migrated on next save
+        }
+    }
+
+    /**
+     * SSRF guard for the owner-supplied custom gateway URL: https only,
+     * no credentials, standard port, and the host must resolve only to
+     * public addresses (never localhost, LAN, link-local or cloud
+     * metadata ranges). Checked on save and again before sending.
+     */
+    public static function isSafeCustomUrl(?string $url): bool
+    {
+        if ($url === null || trim($url) === '') {
+            return false;
+        }
+        $parts = parse_url(trim($url));
+        if ($parts === false
+            || strtolower((string) ($parts['scheme'] ?? '')) !== 'https'
+            || empty($parts['host'])
+            || isset($parts['user']) || isset($parts['pass'])
+            || (isset($parts['port']) && $parts['port'] !== 443)) {
+            return false;
+        }
+
+        $host = strtolower(trim((string) $parts['host'], '[]'));
+        if ($host === 'localhost' || str_ends_with($host, '.localhost')
+            || str_ends_with($host, '.local') || str_ends_with($host, '.internal')) {
+            return false;
+        }
+
+        $ips = [];
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            $ips = [$host];
+        } else {
+            $resolved = gethostbynamel($host);
+            if (is_array($resolved)) {
+                $ips = $resolved;
+            }
+            $aaaa = @dns_get_record($host, DNS_AAAA);
+            if (is_array($aaaa)) {
+                foreach ($aaaa as $record) {
+                    if (! empty($record['ipv6'])) {
+                        $ips[] = $record['ipv6'];
+                    }
+                }
+            }
+        }
+
+        if ($ips === []) {
+            return false;
+        }
+
+        foreach ($ips as $ip) {
+            $flags = str_contains($ip, ':')
+                ? FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
+                : FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
+            if (filter_var($ip, FILTER_VALIDATE_IP, $flags) === false) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public function send(Owner $owner, string $mobile, string $message, ?string $storeId = null, ?string $invoiceId = null): string
     {
         $settings = self::settingsFor($owner);
@@ -69,13 +152,13 @@ final class SmsService
 
         try {
             $response = match ($settings['provider']) {
-                'alphasms' => Http::timeout(10)->acceptJson()->post('https://api.sms.net.bd/sendsms', [
+                'alphasms' => Http::timeout(5)->withoutRedirecting()->acceptJson()->post('https://api.sms.net.bd/sendsms', [
                     'api_key' => $settings['api_key'],
                     'msg' => $message,
                     'to' => $mobile,
                 ]),
                 'custom' => $this->sendCustom($settings, $mobile, $message),
-                default => Http::timeout(10)->get('https://bulksmsbd.net/api/smsapi', [
+                default => Http::timeout(5)->withoutRedirecting()->get('https://bulksmsbd.net/api/smsapi', [
                     'api_key' => $settings['api_key'],
                     'type' => 'text',
                     'number' => $mobile,
@@ -99,7 +182,7 @@ final class SmsService
      */
     private function sendCustom(array $settings, string $mobile, string $message): mixed
     {
-        if (empty($settings['api_url'])) {
+        if (empty($settings['api_url']) || ! self::isSafeCustomUrl($settings['api_url'])) {
             return null;
         }
 
@@ -114,6 +197,8 @@ final class SmsService
             $settings['api_url'],
         );
 
-        return Http::timeout(10)->get($url);
+        // No redirects: a public gateway must not bounce the request
+        // (with the API key in it) to an internal address.
+        return Http::timeout(5)->withoutRedirecting()->get($url); 
     }
 }

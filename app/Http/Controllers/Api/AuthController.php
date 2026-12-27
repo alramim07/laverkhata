@@ -12,6 +12,7 @@ use App\Http\Requests\UpdateCredentialsRequest;
 use App\Models\Manager;
 use App\Models\Owner;
 use App\Models\Store;
+use App\Services\LicenseService;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,6 +25,7 @@ final class AuthController extends Controller
     public function __construct(
         private readonly Authenticator $authenticator,
         private readonly AuditLogger $auditLogger,
+        private readonly LicenseService $license,
     ) {
     }
 
@@ -58,6 +60,10 @@ final class AuthController extends Controller
             ->delete();
 
         $this->auditLogger->record('auth.credentials_updated', 'owner', $owner->id, null, ['email' => $owner->email]);
+
+        // Owner setup just completed: make sure this client is
+        // registered with the Laverkhata admin (non-blocking).
+        $this->license->onOwnerLogin($owner);
 
         return response()->json(['message' => 'Credentials updated.']);
     }
@@ -94,17 +100,26 @@ final class AuthController extends Controller
             }
         }
 
-        $manager = Manager::query()
+        // Globally unique email/username is enforced on creation, but
+        // legacy duplicates may exist: never just take the first match.
+        // Exactly one candidate may pass password + active checks.
+        $candidates = Manager::query()
             ->where('email', $login)
             ->orWhere('username', $login)
-            ->first();
+            ->get();
+        $valid = $candidates->filter(function (Manager $candidate) use ($validated): bool {
+            if ($candidate->status !== 'active'
+                || ! Hash::check($validated['password'], $candidate->password_hash)) {
+                return false;
+            }
+            $candidateStore = Store::query()->find($candidate->store_id);
+
+            return $candidateStore !== null && $candidateStore->status === 'active';
+        });
+        $manager = $valid->count() === 1 ? $valid->first() : null;
         $store = $manager !== null ? Store::query()->find($manager->store_id) : null;
 
-        if ($manager === null
-            || ! Hash::check($validated['password'], $manager->password_hash)
-            || $manager->status !== 'active'
-            || $store === null
-            || $store->status !== 'active') {
+        if ($manager === null || $store === null) {
             foreach ($keys as $key) {
                 RateLimiter::hit($key, 900);
             }

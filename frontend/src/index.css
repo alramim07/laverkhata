@@ -111,9 +111,22 @@ html.light {
   }
 }
 
+/* Responsive safeguards: media and tables never force horizontal
+   page scroll on phones; wide tables scroll inside their container. */
+img,
+svg,
+video {
+  max-width: 100%;
+}
+
+table {
+  max-width: 100%;
+}
+
 body {
   margin: 0;
   min-width: 320px;
+  overflow-x: hidden;
   min-height: 100vh;
   font-family: var(--font-sans);
   background-color: var(--color-background);

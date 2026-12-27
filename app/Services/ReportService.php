@@ -14,12 +14,16 @@ final class ReportService
 {
     public const MAX_PER_PAGE = 100;
 
+    /** Invoice statuses excluded from sales/profit reports (same as Sell Report). */
+    private const EXCLUDED_INVOICE_STATUSES = ['returned', 'void', 'voided', 'cancelled'];
+
     public function profitReport(Store $store, int $page = 1, int $perPage = 50): LengthAwarePaginator
     {
         $perPage = min($perPage, self::MAX_PER_PAGE);
         
         return SaleInvoice::query()
             ->where('store_id', $store->id)
+            ->whereNotIn('status', self::EXCLUDED_INVOICE_STATUSES)
             ->with(['items.product'])
             ->latest()
             ->paginate($perPage, ['*'], 'page', $page);
@@ -31,6 +35,7 @@ final class ReportService
         
         return SaleInvoice::query()
             ->where('store_id', $store->id)
+            ->whereNotIn('status', self::EXCLUDED_INVOICE_STATUSES)
             ->latest()
             ->paginate($perPage, ['*'], 'page', $page);
     }
@@ -39,6 +44,7 @@ final class ReportService
     {
         $invoices = SaleInvoice::query()
             ->where('store_id', $store->id)
+            ->whereNotIn('status', self::EXCLUDED_INVOICE_STATUSES)
             ->with(['items.product'])
             ->latest()
             ->limit(self::MAX_PER_PAGE)

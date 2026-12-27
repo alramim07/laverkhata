@@ -17,13 +17,25 @@ class Expense extends TenantModel
         'owner_id',
         'store_id',
         'category',
+        'cause',
         'amount',
+        'expense_date',
         'receipt_ref',
         'submitted_by',
+        'created_by',
+        'created_by_type',
         'status',
         'approved_by',
         'rejection_reason',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'amount' => 'decimal:2',
+            'expense_date' => 'date',
+        ];
+    }
 
     protected static function booted(): void
     {

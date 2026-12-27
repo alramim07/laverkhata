@@ -29,8 +29,6 @@ final class ContactController extends Controller
         TenantContext::set($store);
 
         $query = Customer::query()
-            ->withCount('invoices')
-            ->withSum('invoices', 'total_amount')
             ->with(['invoices' => static function ($q): void {
                 $q->latest()->with(['items.product', 'payments']);
             }])
@@ -41,14 +39,21 @@ final class ContactController extends Controller
         }
 
         $customers = $query->get()->map(static function (Customer $customer): array {
-            $latestInvoice = $customer->invoices->first();
-            $quantity = (int) $customer->invoices->sum(
+            // Returned/void/cancelled invoices never count in customer totals
+            // (same rule as Sell Report); their numbers still appear in the
+            // Invoice column below so the invoice can be opened.
+            $activeInvoices = $customer->invoices->reject(
+                static fn ($invoice): bool => in_array($invoice->status, ['returned', 'void', 'voided', 'cancelled'], true),
+            );
+            $latestInvoice = $activeInvoices->first();
+            $quantity = (int) $activeInvoices->sum(
                 static fn ($invoice): int => (int) $invoice->items->sum('quantity'),
             );
-            $paidAmount = (float) $customer->invoices->sum(
+            $totalAmount = (float) $activeInvoices->sum('total_amount');
+            $paidAmount = (float) $activeInvoices->sum(
                 static fn ($invoice): float => (float) $invoice->payments->sum('amount'),
             );
-            $dueAmount = max(0, (float) ($customer->invoices_sum_total_amount ?? 0) - $paidAmount);
+            $dueAmount = max(0, $totalAmount - $paidAmount);
 
             return [
                 'id' => $customer->id,
@@ -60,9 +65,9 @@ final class ContactController extends Controller
                 'status' => $customer->status,
                 'product_name' => $latestInvoice?->items->first()?->product?->name,
                 'quantity' => $quantity,
-                'total_amount' => number_format((float) ($customer->invoices_sum_total_amount ?? 0), 2, '.', ''),
+                'total_amount' => number_format($totalAmount, 2, '.', ''),
                 'due_amount' => number_format($dueAmount, 2, '.', ''),
-                'purchases_count' => (int) $customer->invoices_count,
+                'purchases_count' => (int) $activeInvoices->count(), 
                 // All invoices for this customer in the current store scope,
                 // latest first (same eager-loaded, tenant-scoped collection
                 // the aggregates above use). Additive field: existing

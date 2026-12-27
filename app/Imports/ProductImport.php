@@ -80,7 +80,8 @@ final class ProductImport implements OnEachRow, WithHeadingRow, SkipsEmptyRows
         foreach (['name', 'category_id', 'brand_id', 'purchase_price', 'sale_price'] as $field) {
             $value = $data[$field] ?? null;
             if ($value === null || trim((string) $value) === '') {
-                throw new \InvalidArgumentException("The {$field} field is required.");
+                $label = $field === 'sale_price' ? 'MRP' : $field;
+                throw new \InvalidArgumentException("The {$label} field is required.");
             }
         }
     }

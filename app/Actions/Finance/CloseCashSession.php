@@ -99,6 +99,7 @@ final class CloseCashSession
     {
         $sum = SaleInvoice::query()
             ->where('store_id', $store->id)
+            ->whereNotIn('status', ['returned', 'void', 'voided', 'cancelled'])
             ->where('created_at', '>=', $since)
             ->whereHas('payments', function ($q): void {
                 $q->where('method', 'cash');

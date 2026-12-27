@@ -666,12 +666,12 @@ export default function OwnerStockPurchase() {
                 </label>
                 <div className="flex items-end gap-2 sm:col-span-6 xl:col-span-2">
                   <label className="block flex-1">
-                    <span className="mb-1 block text-xs font-bold text-text-muted">Cost</span>
-                    <input type="number" min={0} value={row.cost} onChange={(e) => updateRow(row.key, { cost: e.target.value })} placeholder="Cost" className={inputClass} />
+                    <span className="mb-1 block text-xs font-bold text-text-muted">P.P</span>
+                    <input type="number" min={0} value={row.cost} onChange={(e) => updateRow(row.key, { cost: e.target.value })} placeholder="P.P" className={inputClass} />
                   </label>
                   <label className="block flex-1">
-                    <span className="mb-1 block text-xs font-bold text-text-muted">Sale</span>
-                    <input type="number" min={0} value={row.sale} onChange={(e) => updateRow(row.key, { sale: e.target.value })} placeholder="Sale" className={inputClass} />
+                    <span className="mb-1 block text-xs font-bold text-text-muted">MRP</span>
+                    <input type="number" min={0} value={row.sale} onChange={(e) => updateRow(row.key, { sale: e.target.value })} placeholder="MRP" className={inputClass} />
                   </label>
                   {rows.length > 1 ? (
                     <button type="button" onClick={() => setRows((prev) => prev.filter((r) => r.key !== row.key))} className="rounded-xl bg-accent-coral/10 px-3 py-2.5 text-xs font-semibold text-accent-coral" aria-label="Remove row">
@@ -853,7 +853,7 @@ export default function OwnerStockPurchase() {
             <div className="flex-1 overflow-auto">
               <table className="min-w-full text-left text-sm">
                 <thead className="border-b border-silver-muted/60 text-text-muted">
-                  <tr><th className="pb-2 pr-3">Product</th><th className="pb-2 pr-3">Brand</th><th className="pb-2 pr-3">Color</th><th className="pb-2 pr-3">IMEI / SL</th><th className="pb-2 pr-3">Qty</th><th className="pb-2 pr-3">Cost</th><th className="pb-2">Sale</th></tr>
+                  <tr><th className="pb-2 pr-3">Product</th><th className="pb-2 pr-3">Brand</th><th className="pb-2 pr-3">Color</th><th className="pb-2 pr-3">IMEI / SL</th><th className="pb-2 pr-3">Qty</th><th className="pb-2 pr-3">Purchase Price</th><th className="pb-2">MRP</th></tr>
                 </thead>
                 <tbody className="divide-y divide-silver-muted/40">
                   {(viewPurchase.items ?? []).map((item, idx) => (

@@ -23,7 +23,7 @@ class ManagerCreateRequest extends FormRequest
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255'],
             'username' => ['required', 'string', 'max:255', 'regex:/^[a-zA-Z0-9._-]+$/'],
-            'password' => ['nullable', 'string', 'min:8'],
+            'password' => ['nullable', 'string', 'min:10', 'max:255'],
             'pin' => ['nullable', 'digits_between:4,6'],
         ];
     }

@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\CompatibilityController;
 use App\Http\Controllers\Api\ContactController;
 use App\Http\Controllers\Api\InvoiceController;
 use App\Http\Controllers\Api\InvoicePrintController;
+use App\Http\Controllers\Api\LicenseController;
 use App\Http\Controllers\Api\ManagerController;
 use App\Http\Controllers\Api\OwnerDashboardController;
 use App\Http\Controllers\Api\ProductController;
@@ -35,7 +36,8 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1')->group(function (): void {
     Route::post('auth/login', [AuthController::class, 'login']);
     // Public invoice link from SMS: domain/{invoice_number} (legacy token also works, no auth).
-    Route::get('public-invoice/{token}', [InvoiceController::class, 'publicShow']);
+    Route::get('public-invoice/{token}', [InvoiceController::class, 'publicShow'])
+        ->middleware('rate.limit:public_invoice');
     Route::post('auth/manager-login', [AuthController::class, 'managerLogin']);
 
     Route::middleware('auth:sanctum')->group(function (): void {
@@ -45,6 +47,11 @@ Route::prefix('v1')->group(function (): void {
         // must.change.credentials is owner-only and never blocks managers.
         Route::post('auth/manager-credentials', [AuthController::class, 'managerCredentials']);
         Route::post('auth/manager-logout', [AuthController::class, 'managerLogout']);
+
+        // License status for the frontend guard / renew page. Owner and
+        // manager may both read it; EnsureLicenseActive exempts this
+        // route so it stays reachable while the subscription is blocked.
+        Route::get('license-status', [LicenseController::class, 'status']);
 
         Route::middleware('must.change.credentials')->get('me', [AuthController::class, 'me']);
         Route::get('owner/summary', [OwnerDashboardController::class, 'summary'])
@@ -62,7 +69,7 @@ Route::prefix('v1')->group(function (): void {
         Route::delete('managers/{manager}', [ManagerController::class, 'destroy'])
             ->middleware(['owner.only', 'must.change.credentials']);
         Route::post('till/switch', [TillSwitchController::class, 'switch'])
-            ->middleware(['owner.only', 'must.change.credentials']);
+            ->middleware(['owner.only', 'must.change.credentials', 'rate.limit:till_switch']);
 
         Route::get('categories', [CategoryController::class, 'index'])
             ->middleware('must.change.credentials');
@@ -120,10 +127,15 @@ Route::prefix('v1')->group(function (): void {
         Route::post('compatibilities', [CompatibilityController::class, 'store'])
             ->middleware(['owner.only', 'must.change.credentials']);
 
+        // Purchases: a manager submits a purchase request for their own
+        // store (forced in the controller) and lists that store's
+        // pending/rejected/confirmed purchases; the owner lists/creates
+        // for any of their stores. Only the owner approves/rejects below,
+        // and stock is posted only on that approval.
         Route::get('purchases', [PurchaseController::class, 'index'])
-            ->middleware(['owner.only', 'must.change.credentials']);
+            ->middleware('must.change.credentials');
         Route::post('purchases', [PurchaseController::class, 'store'])
-            ->middleware(['owner.only', 'must.change.credentials']);
+            ->middleware('must.change.credentials');
         Route::post('purchases/{purchaseId}/submit', [PurchaseController::class, 'submit'])
             ->middleware('must.change.credentials');
         Route::post('purchases/{purchaseId}/approve', [PurchaseController::class, 'approve'])
@@ -158,7 +170,7 @@ Route::prefix('v1')->group(function (): void {
         Route::get('invoices', [InvoiceController::class, 'index'])
             ->middleware('must.change.credentials');
         Route::post('invoices', [InvoiceController::class, 'store'])
-            ->middleware('must.change.credentials');
+            ->middleware(['must.change.credentials', 'rate.limit:invoice_create']);
         Route::get('invoices/{invoiceId}', [InvoiceController::class, 'show'])
             ->middleware('must.change.credentials');
         Route::delete('invoices/{invoiceId}', [InvoiceController::class, 'destroy'])
@@ -236,12 +248,17 @@ Route::prefix('v1')->group(function (): void {
         Route::get('audit', [AuditController::class, 'index'])
             ->middleware(['owner.only', 'must.change.credentials']);
 
+        // Notifications: the owner (Super Admin) lists owner-audience
+        // rows across all their stores (store_id optional, id or slug);
+        // a manager is forced to their own store and manager-audience
+        // rows only. Mark-as-read enforces the same audience/ownership
+        // in the controller, so managers can read their own too.
         Route::get('notifications', [NotificationController::class, 'index'])
             ->middleware('must.change.credentials');
         Route::post('notifications/{notification}/read', [NotificationController::class, 'markAsRead'])
-            ->middleware(['owner.only', 'must.change.credentials']);
+            ->middleware('must.change.credentials');
 
         Route::post('uploads', [UploadController::class, 'store'])
-            ->middleware('must.change.credentials');
+            ->middleware(['must.change.credentials', 'rate.limit:upload']);
     });
 });

@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
+import { api, type OwnerSummary } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 
 interface AppShellProps {
@@ -10,6 +11,17 @@ interface StoredBranding {
   ownerName?: string
   storeName?: string
   logoPreview?: string | null
+}
+
+interface OwnerNotification {
+  id: string
+  store_id?: string | null
+  type?: string | null
+  message?: string | null
+  read_at?: string | null
+  created_at?: string | null
+  // Added on the client when merging the per-store responses.
+  storeName?: string
 }
 
 function readBranding(): StoredBranding {
@@ -51,6 +63,10 @@ export default function AppShell({ children }: AppShellProps) {
   const [now, setNow] = useState(() => new Date())
   const [mobileOpen, setMobileOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
+  const [notifications, setNotifications] = useState<OwnerNotification[]>([])
+  const [notifLoading, setNotifLoading] = useState(false)
+  const [notifError, setNotifError] = useState(false)
+  const unreadCount = notifications.filter((n) => !n.read_at).length
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('laverkhata.sidebar.collapsed.v2') !== '0')
   const [sidebarHover, setSidebarHover] = useState(false)
   const sidebarExpanded = !collapsed || sidebarHover
@@ -79,6 +95,80 @@ export default function AppShell({ children }: AppShellProps) {
     const timer = window.setInterval(() => setNow(new Date()), 1000)
     return () => window.clearInterval(timer)
   }, [])
+
+  // Owner notifications: GET /api/v1/notifications requires a store_id
+  // (one store per call), so load the owner's stores from the summary
+  // and merge every store's notifications, newest first. The backend
+  // already filters to the owner audience (e.g. purchase_pending).
+  const loadNotifications = useCallback(async () => {
+    setNotifLoading(true)
+    try {
+      const summary = await api<OwnerSummary>('/api/v1/owner/summary')
+      const perStore = await Promise.all(
+        (summary.store_list ?? []).map(async (store) => {
+          try {
+            const res = await api<{ data?: OwnerNotification[] } | OwnerNotification[]>(
+              `/api/v1/notifications?store_id=${encodeURIComponent(store.id)}`,
+            )
+            const list = Array.isArray(res) ? res : (res.data ?? [])
+            return list.map((n) => ({
+              ...n,
+              store_id: n.store_id || store.id,
+              storeName: store.name,
+            }))
+          } catch {
+            return [] as OwnerNotification[]
+          }
+        }),
+      )
+      const merged = perStore.flat().sort((a, b) =>
+        String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')),
+      )
+      setNotifications(merged)
+      setNotifError(false)
+    } catch {
+      setNotifError(true)
+    } finally {
+      setNotifLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadNotifications()
+    const timer = window.setInterval(() => void loadNotifications(), 30000)
+    const onFocus = () => void loadNotifications()
+    window.addEventListener('focus', onFocus)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [loadNotifications])
+
+  async function openNotification(notification: OwnerNotification) {
+    if (!notification.read_at) {
+      setNotifications((prev) =>
+        prev.map((n) =>
+          n.id === notification.id ? { ...n, read_at: new Date().toISOString() } : n,
+        ),
+      )
+      if (notification.store_id) {
+        try {
+          await api(
+            `/api/v1/notifications/${encodeURIComponent(notification.id)}/read?store_id=${encodeURIComponent(notification.store_id)}`,
+            { method: 'POST' },
+          )
+        } catch {
+          // Keep the optimistic read state; next poll reconciles.
+        }
+      }
+    }
+    setNotifOpen(false)
+    if (notification.type === 'purchase_pending') {
+      navigate('/confirm-purchases')
+    } else if (notification.type?.includes('return')) {
+      navigate('/return-products')
+    }
+  }
 
   useEscapeClose(mobileOpen, () => setMobileOpen(false))
   useEscapeClose(notifOpen, () => setNotifOpen(false))
@@ -339,18 +429,66 @@ export default function AppShell({ children }: AppShellProps) {
                 <div className="relative">
                   <button
                     type="button"
-                    onClick={() => setNotifOpen((o) => !o)}
-                    className="flex h-10 w-10 items-center justify-center rounded-full border border-white/80 bg-white/70 text-brand-deep shadow-sm hover:bg-white transition"
-                    aria-label="Notifications"
+                    onClick={() => {
+                      setNotifOpen((o) => !o)
+                      if (!notifOpen) void loadNotifications()
+                    }}
+                    className="relative flex h-10 w-10 items-center justify-center rounded-full border border-white/80 bg-white/70 text-brand-deep shadow-sm hover:bg-white transition"
+                    aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
                   >
                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
                     </svg>
+                    {unreadCount > 0 ? (
+                      <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-accent-coral px-1 text-[11px] font-bold text-white shadow">
+                        {unreadCount > 99 ? '99+' : unreadCount}
+                      </span>
+                    ) : null}
                   </button>
                   {notifOpen ? (
-                    <div className="absolute right-0 mt-2 w-72 rounded-2xl border border-white/80 bg-white/95 backdrop-blur-xl p-4 shadow-xl z-50">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary mb-2">Notifications</p>
-                      <p className="text-xs text-text-muted">No new notifications.</p>
+                    <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-white/80 bg-white/95 backdrop-blur-xl p-4 shadow-xl z-50">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary mb-2">
+                        Notifications{unreadCount > 0 ? ` (${unreadCount} unread)` : ''}
+                      </p>
+                      {notifications.length === 0 ? (
+                        <p className="text-xs text-text-muted">
+                          {notifLoading
+                            ? 'Loading notifications…'
+                            : notifError
+                              ? 'Could not load notifications.'
+                              : 'No new notifications.'}
+                        </p>
+                      ) : (
+                        <ul className="max-h-96 space-y-1 overflow-y-auto">
+                          {notifications.map((notification) => (
+                            <li key={`${notification.store_id ?? ''}-${notification.id}`}>
+                              <button
+                                type="button"
+                                onClick={() => void openNotification(notification)}
+                                className={`block w-full rounded-xl px-3 py-2 text-left transition hover:bg-brand-primary/10 ${
+                                  notification.read_at ? '' : 'bg-brand-primary/10'
+                                }`}
+                              >
+                                <span className="flex items-start gap-2">
+                                  {!notification.read_at ? (
+                                    <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-accent-coral" aria-hidden="true" />
+                                  ) : null}
+                                  <span className="min-w-0">
+                                    <span className="block text-sm text-ink-dark">
+                                      {notification.message || 'Notification'}
+                                    </span>
+                                    <span className="mt-0.5 block text-[11px] text-text-muted">
+                                      {[notification.storeName, notification.created_at ? new Date(notification.created_at).toLocaleString() : '']
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </span>
+                                  </span>
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
                   ) : null}
                 </div>

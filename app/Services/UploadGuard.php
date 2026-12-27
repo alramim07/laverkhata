@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Contracts\AuditLogger;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -13,14 +14,23 @@ use RuntimeException;
 final class UploadGuard
 {
     private const ALLOWED_MIMES = [
-        'image/jpeg' => 'jpg',
-        'image/png' => 'png',
-        'image/webp' => 'webp',
-        'image/gif' => 'gif',
-        'application/pdf' => 'pdf',
+        'image/jpeg' => ['jpg', 'jpeg'],
+        'image/png' => ['png'],
+        'image/webp' => ['webp'],
+        'image/gif' => ['gif'],
+        'application/pdf' => ['pdf'],
     ];
 
     private const MAX_SIZE_KB = 10240; // 10MB
+
+    // Daily per-owner upload quota (count and bytes), on top of the
+    // per-minute route rate limit, so one account cannot fill the disk.
+    private const MAX_UPLOADS_PER_DAY = 200;
+    private const MAX_BYTES_PER_DAY = 209715200; // 200MB
+
+    // Decompression-bomb guard for GD re-encoding.
+    private const MAX_IMAGE_PIXELS = 40000000; // 40 megapixels
+    private const MAX_IMAGE_DIMENSION = 12000;
 
     public function __construct(private readonly AuditLogger $audit)
     {
@@ -41,8 +51,7 @@ final class UploadGuard
 
         // Validate extension matches MIME
         $extension = strtolower($file->getClientOriginalExtension());
-        $expectedExt = self::ALLOWED_MIMES[$mime];
-        if ($extension !== $expectedExt) {
+        if (! in_array($extension, self::ALLOWED_MIMES[$mime], true)) {
             $this->audit->record('upload.rejected', 'upload', '', null, [
                 'reason' => 'Extension/MIME mismatch',
                 'mime' => $mime,
@@ -73,6 +82,35 @@ final class UploadGuard
             throw new RuntimeException('Suspicious file name detected.');
         }
 
+        // Image dimension / decompression-bomb guard.
+        if (str_starts_with($mime, 'image/')) {
+            $size = @getimagesize($file->getRealPath());
+            if ($size === false
+                || $size[0] > self::MAX_IMAGE_DIMENSION
+                || $size[1] > self::MAX_IMAGE_DIMENSION
+                || $size[0] * $size[1] > self::MAX_IMAGE_PIXELS) {
+                $this->audit->record('upload.rejected', 'upload', '', null, [
+                    'reason' => 'Image dimensions too large',
+                    'original_name' => $originalName,
+                ]);
+                throw new RuntimeException('Image dimensions are too large.');
+            }
+        }
+
+        // Daily quota per owner.
+        $quotaKey = 'upload-quota:'.$ownerId.':'.now()->toDateString();
+        $usedCount = (int) Cache::get($quotaKey.':count', 0);
+        $usedBytes = (int) Cache::get($quotaKey.':bytes', 0);
+        if ($usedCount >= self::MAX_UPLOADS_PER_DAY
+            || $usedBytes + (int) $file->getSize() > self::MAX_BYTES_PER_DAY) {
+            $this->audit->record('upload.rejected', 'upload', '', null, [
+                'reason' => 'Daily upload quota reached',
+                'owner_id' => $ownerId,
+                'store_id' => $storeId,
+            ]);
+            throw new RuntimeException('Daily upload limit reached. Please try again tomorrow.');
+        }
+
         // Generate safe randomized name
         $safeName = Str::random(32) . '.' . $extension;
         $quarantinePath = 'quarantine/' . $safeName;
@@ -84,6 +122,11 @@ final class UploadGuard
         if (str_starts_with($mime, 'image/')) {
             $this->reEncodeImage($safeName, $mime);
         }
+
+        Cache::add($quotaKey.':count', 0, now()->endOfDay());
+        Cache::add($quotaKey.':bytes', 0, now()->endOfDay());
+        Cache::increment($quotaKey.':count');
+        Cache::increment($quotaKey.':bytes', (int) $file->getSize());
 
         $this->audit->record('upload.quarantined', 'upload', $safeName, null, [
             'original_name' => $originalName,
@@ -132,6 +175,9 @@ final class UploadGuard
                 break;
             case 'image/webp':
                 imagewebp($image, $fullPath, $quality);
+                break;
+            case 'image/gif':
+                imagegif($image, $fullPath);
                 break;
         }
         imagedestroy($image);

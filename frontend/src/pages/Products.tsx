@@ -19,6 +19,7 @@ interface ProductItem {
   supplier?: { name?: string } | null
   selling_price?: string | number
   sale_price?: string | number
+  purchase_price?: string | number | null
   cost_price?: string | number | null
   stock_quantity?: number
   status?: string
@@ -187,6 +188,7 @@ export default function Products() {
   const categoryOf = (p: ProductItem) => p.category_name || 'No Category'
   const supplierOf = (p: ProductItem) => p.supplier_name || p.supplier?.name || 'No Supplier'
   const priceOf = (p: ProductItem) => Number(p.selling_price ?? p.sale_price ?? 0) || 0
+  const formatPrice = (value?: string | number | null) => (Number(value ?? 0) || 0).toFixed(2)
 
   const brandOptions = [...new Set([...allBrandNames, ...products.map(brandOf)])].sort((a, b) =>
     a.localeCompare(b),
@@ -390,7 +392,8 @@ export default function Products() {
                   <th className="pb-3 pr-4 font-medium text-ink-dark">Brand</th>
                   <th className="pb-3 pr-4 font-medium text-ink-dark">Category</th>
                   <th className="pb-3 pr-4 font-medium text-ink-dark">Supplier</th>
-                  <th className="pb-3 pr-4 font-medium text-ink-dark">Selling Price</th>
+                  <th className="pb-3 pr-4 font-medium text-ink-dark">Purchase Price</th>
+                  <th className="pb-3 pr-4 font-medium text-ink-dark">MRP</th>
                   <th className="pb-3 pr-4 font-medium text-ink-dark">Stock</th>
                   <th className="pb-3 font-medium text-ink-dark text-right">Action</th>
                 </tr>
@@ -409,7 +412,8 @@ export default function Products() {
                     <td className="py-3 pr-4 text-text-muted">{item.brand_name || item.brand?.name || '—'}</td>
                     <td className="py-3 pr-4 text-text-muted">{item.category_name || '—'}</td>
                     <td className="py-3 pr-4 text-text-muted">{item.supplier_name || item.supplier?.name || '—'}</td>
-                    <td className="py-3 pr-4 text-text-muted">{item.selling_price ?? item.sale_price ?? '0.00'}</td>
+                    <td className="py-3 pr-4 text-text-muted">{formatPrice(item.purchase_price ?? item.cost_price)}</td>
+                    <td className="py-3 pr-4 text-text-muted">{formatPrice(item.selling_price ?? item.sale_price)}</td>
                     <td className="py-3 pr-4 font-semibold text-ink-dark">{item.stock_quantity ?? 0}</td>
                     <td className="py-3 text-right">
                       <button

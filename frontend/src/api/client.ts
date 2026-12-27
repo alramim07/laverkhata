@@ -1,5 +1,20 @@
+export type OwnerBusinessReport = {
+  period: 'daily' | 'monthly' | 'yearly'
+  period_start: string
+  period_end: string
+  stock_purchased_amount: string
+  stock_purchase_count?: number
+  stock_purchased_source?: string
+  sales_amount: string
+  expenses_amount: string
+  cogs_amount?: string
+  total_profit: string
+  profit_method?: string
+  profit_note?: string
+}
+
 export type OwnerSummary = {
-  period?: 'daily' | 'monthly'
+  period?: 'daily' | 'monthly' | 'yearly'
   period_start?: string
   period_end?: string
   stores: number
@@ -8,6 +23,14 @@ export type OwnerSummary = {
   sales?: string
   expenses?: string
   deleted_products?: number
+  report?: OwnerBusinessReport
+  stock_purchased_amount?: string
+  sales_amount?: string
+  expenses_amount?: string
+  cogs_amount?: string
+  total_profit?: string
+  profit_method?: string
+  profit_note?: string
   today_sales: string
   today_expenses: string
   today_deleted_products?: number
@@ -64,6 +87,14 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!response.ok) {
     // Temporary-credential change is owner (Super Admin) only. A manager
     // must never see that message; send owners to the credentials page.
+    // Subscription expired/disabled: send owner and manager alike to
+    // the renew page. The public invoice link never calls this API
+    // with a POS token, so customer receipts stay viewable.
+    if (data.code === 'SUBSCRIPTION_EXPIRED') {
+      if (!window.location.pathname.endsWith('/subscription-expired')) {
+        window.location.href = '/subscription-expired'
+      }
+    }
     if (data.code === 'MUST_CHANGE_PASSWORD') {
       if (localStorage.getItem('laverkhata.role') === 'manager') {
         data.message = 'Request failed'

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { api, resolveStoreId } from '../api/client'
+import { api, resolveStoreId, type OwnerSummary } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import Pagination, { PAGE_SIZE } from '../components/Pagination'
 
@@ -220,6 +220,12 @@ export default function StorePurchases() {
   const { storeSlug } = useParams<{ storeSlug: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const [storeId, setStoreId] = useState('')
+  // Real Store Name (e.g. "Main Store"), never the slug ("mainstore").
+  // Same source as the Store POS header (StorePOSLayout): cached per slug
+  // in localStorage, refreshed from /me (manager) or owner summary (owner).
+  const [storeName, setStoreName] = useState<string>(() =>
+    storeSlug ? localStorage.getItem(`laverkhata.store_name.${storeSlug}`) || '' : '',
+  )
   const [tab, setTab] = useState<'purchase' | 'list' | 'confirm'>(() => {
     const t = searchParams.get('tab')
     return t === 'list' || t === 'confirm' ? t : 'purchase'
@@ -275,13 +281,49 @@ export default function StorePurchases() {
     setListPage(1)
   }, [tab, storeSlug])
 
+  // Resolve the real store name exactly like the Store POS header does.
+  async function fetchStoreName(): Promise<string> {
+    if (!storeSlug) return ''
+    const cached = localStorage.getItem(`laverkhata.store_name.${storeSlug}`)?.trim() || ''
+    try {
+      let name = ''
+      if (localStorage.getItem('laverkhata.role') === 'manager') {
+        const me = await api<{ store_name?: string | null; store_slug?: string | null }>('/api/v1/me')
+        if (me.store_slug === storeSlug) name = me.store_name?.trim() || ''
+      } else {
+        const summary = await api<OwnerSummary>('/api/v1/owner/summary')
+        name = summary.store_list.find((s) => s.slug === storeSlug)?.name?.trim() || ''
+      }
+      if (name) {
+        setStoreName(name)
+        localStorage.setItem(`laverkhata.store_name.${storeSlug}`, name)
+        return name
+      }
+    } catch {
+      // Keep the cached name below.
+    }
+    if (cached) setStoreName(cached)
+    return cached
+  }
+
+  useEffect(() => {
+    setStoreName(storeSlug ? localStorage.getItem(`laverkhata.store_name.${storeSlug}`) || '' : '')
+    void fetchStoreName()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeSlug])
+
   useEffect(() => {
     void (async () => {
       const targetId = await resolveStoreId(storeSlug)
       if (!targetId) return
       setStoreId(targetId)
       const [purRes, supRes, brandRes] = await Promise.all([
-        api<{ data?: PurchaseItem[] } | PurchaseItem[]>(`/api/v1/purchases?store_id=${targetId}`).catch(() => []),
+        api<{ data?: PurchaseItem[] } | PurchaseItem[]>(`/api/v1/purchases?store_id=${targetId}`).catch(
+          (err: unknown) => {
+            setToast(err instanceof Error ? err.message : 'Could not load purchases.')
+            return []
+          },
+        ),
         api<{ data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>>(`/api/v1/suppliers?store_id=${targetId}`).catch(() => []),
         // Brands for the current store; same endpoint Stock Purchase uses.
         api<{ data?: BrandOption[] } | BrandOption[]>(`/api/v1/brands?store_id=${encodeURIComponent(targetId)}`).catch(() => []),
@@ -391,7 +433,12 @@ export default function StorePurchases() {
       if (created?.id) {
         setPurchases((prev) => [created, ...prev])
       }
-      setToast(`${storeSlug || 'Store'} add ${totalQty} Product/Products (sent for Super Admin approval).`)
+      const displayStoreName = storeName.trim() || (await fetchStoreName()) || 'Store'
+      setToast(`${displayStoreName} add ${totalQty} Product/Products sent for Super Admin approval.`)
+      // Show the request where it now waits: Pending/Rejected List,
+      // until the Super Admin confirms it into store stock.
+      setTab('list')
+      setSearchParams({ tab: 'list' })
       setDraftRows([])
       setEditingRowId(null)
       clearProductFields()
@@ -559,7 +606,7 @@ export default function StorePurchases() {
                 type="number"
                 value={costPrice}
                 onChange={(e) => setCostPrice(e.target.value)}
-                placeholder="Cost Price"
+                placeholder="P.P"
                 className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
               />
               <div className="flex gap-2">
@@ -567,7 +614,7 @@ export default function StorePurchases() {
                   type="number"
                   value={salePrice}
                   onChange={(e) => setSalePrice(e.target.value)}
-                  placeholder="Sale Price"
+                  placeholder="MRP"
                   className="flex-1 rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
                 />
                 <button
@@ -579,6 +626,13 @@ export default function StorePurchases() {
                   +
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={(e) => void savePurchase(e)}
+                className="justify-self-start whitespace-nowrap rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand"
+              >
+                Save Purchase
+              </button>
             </div>
           </form>
 
@@ -596,8 +650,8 @@ export default function StorePurchases() {
                     <th className="pb-2 pr-3">Color</th>
                     <th className="pb-2 pr-3">IMEI / SL</th>
                     <th className="pb-2 pr-3">Qty</th>
-                    <th className="pb-2 pr-3">Cost</th>
-                    <th className="pb-2 pr-3">Sale</th>
+                    <th className="pb-2 pr-3">Purchase Price</th>
+                    <th className="pb-2 pr-3">MRP</th>
                     <th className="pb-2 text-right">Action</th>
                   </tr>
                 </thead>
@@ -754,8 +808,8 @@ export default function StorePurchases() {
                     <th className="pb-2 pr-3">Color</th>
                     <th className="pb-2 pr-3">IMEI / SL</th>
                     <th className="pb-2 pr-3">Qty</th>
-                    <th className="pb-2 pr-3">Cost</th>
-                    <th className="pb-2">Sale</th>
+                    <th className="pb-2 pr-3">Purchase Price</th>
+                    <th className="pb-2">MRP</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-silver-muted/40">

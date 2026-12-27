@@ -17,6 +17,9 @@ use Illuminate\Support\Facades\DB;
 
 final class StoreDashboardController extends Controller
 {
+    /** Invoice statuses excluded from every sales aggregate (same as Sell Report). */
+    private const EXCLUDED_INVOICE_STATUSES = ['returned', 'void', 'voided', 'cancelled'];
+
     public function index(Request $request): JsonResponse
     {
         $store = $this->resolveStore($request, (string) $request->query('store_id', ''));
@@ -27,25 +30,21 @@ final class StoreDashboardController extends Controller
         $monthStart = now()->startOfMonth();
         $yearStart = now()->startOfYear();
 
-        // Today's sales
-        $salesToday = SaleInvoice::query()
-            ->where('store_id', $store->id)
+        // Today's sales (returned/void/cancelled invoices excluded)
+        $salesToday = $this->saleInvoices($store)
             ->where('created_at', '>=', $today)
             ->sum('total_amount');
 
-        $ordersToday = SaleInvoice::query()
-            ->where('store_id', $store->id)
+        $ordersToday = $this->saleInvoices($store)
             ->where('created_at', '>=', $today)
             ->count();
 
         // This month/year
-        $salesMonth = SaleInvoice::query()
-            ->where('store_id', $store->id)
+        $salesMonth = $this->saleInvoices($store)
             ->where('created_at', '>=', $monthStart)
             ->sum('total_amount');
 
-        $salesYear = SaleInvoice::query()
-            ->where('store_id', $store->id)
+        $salesYear = $this->saleInvoices($store)
             ->where('created_at', '>=', $yearStart)
             ->sum('total_amount');
 
@@ -144,13 +143,20 @@ final class StoreDashboardController extends Controller
         return response()->json(array_merge($report, ['data' => $data]));
     }
 
+    /** Sales invoices for aggregates: returned/void/cancelled never count. */
+    private function saleInvoices(Store $store): \Illuminate\Database\Eloquent\Builder
+    {
+        return SaleInvoice::query()
+            ->where('store_id', $store->id)
+            ->whereNotIn('status', self::EXCLUDED_INVOICE_STATUSES);
+    }
+
     private function currentYearSalesChart(Store $store): array
     {
         $data = [];
         for ($month = 1; $month <= 12; $month++) {
             $date = now()->startOfYear()->addMonths($month - 1);
-            $total = SaleInvoice::query()
-                ->where('store_id', $store->id)
+            $total = $this->saleInvoices($store)
                 ->where('created_at', '>=', $date)
                 ->where('created_at', '<', $date->copy()->addMonth())
                 ->sum('total_amount');
@@ -163,8 +169,10 @@ final class StoreDashboardController extends Controller
     private function brandSalesChart(Store $store, \Illuminate\Support\Carbon $from): array
     {
         return DB::table('sale_items')
+            ->join('sale_invoices', 'sale_items.sale_invoice_id', '=', 'sale_invoices.id')
             ->join('products', 'sale_items.product_id', '=', 'products.id')
             ->leftJoin('brands', 'products.brand_id', '=', 'brands.id')
+            ->whereNotIn('sale_invoices.status', self::EXCLUDED_INVOICE_STATUSES)
             ->where('sale_items.store_id', $store->id)
             ->where('sale_items.created_at', '>=', $from)
             ->select(DB::raw("COALESCE(brands.name, 'No Brand') as brand"), DB::raw('SUM(sale_items.net_amount) as total'))
@@ -178,14 +186,15 @@ final class StoreDashboardController extends Controller
 
     private function invoiceDue(Store $store, \Illuminate\Support\Carbon $from): float
     {
-        $invoiced = (float) SaleInvoice::query()
-            ->where('store_id', $store->id)
+        $invoiced = (float) $this->saleInvoices($store)
             ->where('created_at', '>=', $from)
             ->sum('total_amount');
         $paid = (float) DB::table('sales_payments')
-            ->where('store_id', $store->id)
-            ->where('created_at', '>=', $from)
-            ->sum('amount');
+            ->join('sale_invoices', 'sales_payments.sale_invoice_id', '=', 'sale_invoices.id')
+            ->whereNotIn('sale_invoices.status', self::EXCLUDED_INVOICE_STATUSES)
+            ->where('sales_payments.store_id', $store->id)
+            ->where('sales_payments.created_at', '>=', $from)
+            ->sum('sales_payments.amount');
 
         return max(0, $invoiced - $paid);
     }
@@ -241,8 +250,7 @@ final class StoreDashboardController extends Controller
         for ($i = $days - 1; $i >= 0; $i--) {
             $date = now()->subDays($i)->startOfDay();
             $nextDate = $date->copy()->addDay();
-            $total = SaleInvoice::query()
-                ->where('store_id', $store->id)
+            $total = $this->saleInvoices($store)
                 ->where('created_at', '>=', $date)
                 ->where('created_at', '<', $nextDate)
                 ->sum('total_amount');
@@ -258,8 +266,7 @@ final class StoreDashboardController extends Controller
         for ($i = $months - 1; $i >= 0; $i--) {
             $date = now()->subMonths($i)->startOfMonth();
             $nextDate = $date->copy()->addMonth();
-            $total = SaleInvoice::query()
-                ->where('store_id', $store->id)
+            $total = $this->saleInvoices($store)
                 ->where('created_at', '>=', $date)
                 ->where('created_at', '<', $nextDate)
                 ->sum('total_amount');
@@ -271,9 +278,11 @@ final class StoreDashboardController extends Controller
     private function paymentMethodsChart(Store $store): array
     {
         return DB::table('sales_payments')
-            ->where('store_id', $store->id)
-            ->select('method', DB::raw('SUM(amount) as total'))
-            ->groupBy('method')
+            ->join('sale_invoices', 'sales_payments.sale_invoice_id', '=', 'sale_invoices.id')
+            ->whereNotIn('sale_invoices.status', self::EXCLUDED_INVOICE_STATUSES)
+            ->where('sales_payments.store_id', $store->id)
+            ->select('sales_payments.method', DB::raw('SUM(sales_payments.amount) as total'))
+            ->groupBy('sales_payments.method')
             ->orderByDesc('total')
             ->get()
             ->map(function ($row) {
@@ -285,8 +294,10 @@ final class StoreDashboardController extends Controller
     private function topCategoriesChart(Store $store): array
     {
         return DB::table('sale_items')
+            ->join('sale_invoices', 'sale_items.sale_invoice_id', '=', 'sale_invoices.id')
             ->join('products', 'sale_items.product_id', '=', 'products.id')
             ->join('categories', 'products.category_id', '=', 'categories.id')
+            ->whereNotIn('sale_invoices.status', self::EXCLUDED_INVOICE_STATUSES)
             ->where('sale_items.store_id', $store->id)
             ->select('categories.name', DB::raw('SUM(sale_items.net_amount) as total'))
             ->groupBy('categories.name')
@@ -301,8 +312,8 @@ final class StoreDashboardController extends Controller
 
     private function calculateNetProfit(Store $store): string
     {
-        // Simplified: revenue - cogs - expenses
-        $revenue = SaleInvoice::query()->where('store_id', $store->id)->sum('total_amount');
+        // Simplified: revenue - cogs - expenses (returned invoices excluded from revenue)
+        $revenue = $this->saleInvoices($store)->sum('total_amount');
         $cogs = $this->calculateCOGS($store);
         $expenses = \App\Models\Expense::query()
             ->where('store_id', $store->id)
@@ -324,7 +335,7 @@ final class StoreDashboardController extends Controller
 
     private function calculateGrossMargin(Store $store): string
     {
-        $revenue = SaleInvoice::query()->where('store_id', $store->id)->sum('total_amount');
+        $revenue = $this->saleInvoices($store)->sum('total_amount');
         if ($revenue == 0) {
             return '0.00';
         }

@@ -13,7 +13,10 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Request;
 use Illuminate\Validation\ValidationException;
 
 final class SwitchTillUser
@@ -28,15 +31,43 @@ final class SwitchTillUser
             throw new AuthorizationException('This store does not belong to the owner.');
         }
 
-        $manager = Manager::query()
+        // A 4-6 digit PIN is brute-forceable: lock till switching for
+        // this store+IP after 5 wrong PINs in 15 minutes, and audit it.
+        $keys = [
+            'till-pin:store:'.$store->id,
+            'till-pin:ip:'.Request::ip(),
+        ];
+        foreach ($keys as $key) {
+            if (RateLimiter::tooManyAttempts($key, 5)) {
+                $this->auditLogger->record('till.pin_locked', 'store', $store->id, null, ['ip' => Request::ip()]);
+                throw new ThrottleRequestsException('Too many PIN attempts. Try again later.');
+            }
+        }
+
+        $matches = Manager::query()
             ->where('store_id', $store->id)
             ->where('status', 'active')
+            ->whereNotNull('pin_hash')
             ->get()
-            ->first(static fn (Manager $candidate): bool => $candidate->pin_hash !== null
-                && Hash::check($pin, $candidate->pin_hash));
+            ->filter(static fn (Manager $candidate): bool => Hash::check($pin, (string) $candidate->pin_hash));
+
+        // Duplicate PINs (legacy data) must not silently pick the first
+        // manager: sales would be attributed to the wrong person.
+        $manager = $matches->count() === 1 ? $matches->first() : null;
 
         if ($manager === null) {
+            foreach ($keys as $key) {
+                RateLimiter::hit($key, 900);
+            }
+            $this->auditLogger->record('till.pin_failed', 'store', $store->id, null, [
+                'ip' => Request::ip(),
+                'ambiguous' => $matches->count() > 1,
+            ]);
             throw ValidationException::withMessages(['pin' => 'The PIN is invalid for this store.']);
+        }
+
+        foreach ($keys as $key) {
+            RateLimiter::clear($key);
         }
 
         return DB::transaction(function () use ($owner, $store, $manager): TillSession {

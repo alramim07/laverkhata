@@ -7,6 +7,7 @@ namespace App\Actions;
 use App\Contracts\AuditLogger;
 use App\Contracts\Authenticator;
 use App\Models\Owner;
+use App\Services\LicenseService;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Support\Facades\Hash;
@@ -19,8 +20,10 @@ final class AuthenticateOwner implements Authenticator
 
     private const DECAY_SECONDS = 900;
 
-    public function __construct(private readonly AuditLogger $auditLogger)
-    {
+    public function __construct(
+        private readonly AuditLogger $auditLogger,
+        private readonly LicenseService $license,
+    ) {
     }
 
     public function login(string $email, string $password): array
@@ -67,6 +70,13 @@ final class AuthenticateOwner implements Authenticator
         }
 
         $this->auditLogger->record('auth.login_succeeded', 'owner', $owner->id, null, ['ip' => Request::ip()]);
+
+        // SaaS license: queue auto-register on first owner login,
+        // otherwise a background recheck that syncs the store limit.
+        // Non-blocking: an unreachable admin site never prevents
+        // login (grace rules in LicenseService decide blocking on
+        // later requests, from the cached status). 
+        $this->license->onOwnerLogin($owner);
 
         return [
             'token' => $owner->createToken('pos', ['*'], now()->addHours(12))->plainTextToken,

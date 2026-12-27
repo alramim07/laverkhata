@@ -140,3 +140,168 @@ php artisan sql:safety
 ## Status
 
 Core POS, inventory, finance, reporting, and security workflows are implemented and validated with automated tests. The project is structured for local development first and production deployment on shared hosting (cPanel).
+
+---
+
+## Full Deployment Guide (cPanel / Server) — follow this one
+
+> This guide supersedes the short checklist above. Follow it top to bottom for every client POS. One client = one subdomain (for example `shop.example.com`) with its own project folder and its own database. Never share a database or `.env` between clients.
+
+### 1. Requirements
+
+- PHP **8.2 or 8.3** (8.3 recommended) with extensions: `bcmath`, `ctype`, `curl`, `dom`, `fileinfo`, `gd`, `intl`, `json`, `mbstring`, `openssl`, `pdo_mysql`, `tokenizer`, `xml`, `zip`
+- MariaDB **10.6+** or MySQL **8.0+**
+- Composer 2.x (on the server, or upload `vendor/` built locally with the same PHP version)
+- Node.js 20+ / npm 10+ **on your PC only** — the frontend is built locally and uploaded; the server does not need Node
+- HTTPS/SSL on the subdomain (AutoSSL in cPanel is fine). License checks must run over HTTPS
+- Server clock synced (NTP). License signatures are rejected if clocks differ by more than 5 minutes
+
+### 2. Build on your PC first
+
+```powershell
+cd "C:\Users\Lyns Romero\Desktop\Projects\laverkhata\frontend"
+npm ci
+npm run build
+```
+
+This writes the production frontend to `public\build` (not committed to git). Build again after every frontend change and re-upload `public/build`.
+
+### 3. Create the subdomain, database, and folders in cPanel
+
+1. **Domains / Subdomains:** create the client subdomain, for example `shop.example.com`.
+2. **MySQL Databases:** create one database and one database user for this client, add the user to the database with **ALL PRIVILEGES**, and note the database name, username, and password.
+3. Upload the project to a **non-public** folder, for example `/home/USER/laverkhata-shop/` (not inside `public_html`). Upload everything except `.env`, `node_modules`, and local test files. Include `vendor/` and the freshly built `public/build/`.
+4. Set the subdomain **document root** to the project's `public` folder: `/home/USER/laverkhata-shop/public`. The project root, `.env`, and `storage/` must never be web-accessible.
+
+### 4. Configure `.env`
+
+Copy `.env.example` to `.env` in the project root and set at least:
+
+```dotenv
+APP_NAME=Laverkhata
+APP_ENV=production
+APP_DEBUG=false
+APP_URL=https://shop.example.com
+
+DB_CONNECTION=mariadb
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=USER_shop
+DB_USERNAME=USER_shop
+DB_PASSWORD=<database password>
+
+SESSION_DRIVER=database
+CACHE_STORE=database
+QUEUE_CONNECTION=database
+
+# License / Tools Management connection (see step 7)
+LAVERKHATA_ADMIN_URL=https://example.com
+LAVERKHATA_LICENSE_SECRET=<same long random secret as Tools Management>
+LAVERKHATA_DOMAIN=shop.example.com
+```
+
+- `APP_DEBUG` must be `false` in production.
+- Never commit `.env` or paste real secrets into chat, tickets, or screenshots.
+- Generate the license secret once (for example `php -r "echo bin2hex(random_bytes(32));"`) and use the **identical** value in Tools Management and in every client POS `.env`. It stays server-side only.
+
+### 5. Install, migrate, and set permissions
+
+Run in the project root (cPanel Terminal or SSH):
+
+```bash
+composer install --no-dev --optimize-autoloader
+php artisan key:generate
+php artisan migrate --force
+php artisan storage:link
+php artisan config:cache
+php artisan route:cache
+php artisan view:cache
+```
+
+- Skip `composer install` only if you uploaded a `vendor/` built with the same PHP version.
+- Run `key:generate` **once** on a new install. Never regenerate it on a live client — encrypted data (for example the SMS API key) would become unreadable.
+- Make `storage/` and `bootstrap/cache/` writable by the web server user (typically `755` folders / `644` files; use `775` only if your host requires it). Keep `.env` at `600` if the host allows.
+- If `storage:link` fails on shared hosting, create the `public/storage` symlink from cPanel File Manager or ask the host; uploaded logos need it.
+
+### 6. Cron jobs (scheduler + queue)
+
+Heavy work (invoice SMS, license checks) runs in the background queue, and daily jobs (backup 02:00, integrity 03:00, stock reconcile 04:00, weekly SQL safety) run from the scheduler. In cPanel **Cron Jobs**, add these two entries every minute. Replace `USER`, the path, and the PHP binary with your real values (check the PHP version matches the site):
+
+```cron
+* * * * * /usr/local/bin/php /home/USER/laverkhata-shop/artisan schedule:run >> /dev/null 2>&1
+* * * * * /usr/local/bin/php /home/USER/laverkhata-shop/artisan queue:work --stop-when-empty --max-time=50 --tries=3 >> /dev/null 2>&1
+```
+
+- If `php artisan schedule:list` already shows a `queue:work` entry, keep only the `schedule:run` cron — do not run two workers.
+- No Redis or long-running process is needed; the queue uses the database (`QUEUE_CONNECTION=database`).
+- Without the queue cron, invoice SMS and license refreshes will sit in the `jobs` table and never send.
+- `schedule:list` does include `queue:work --stop-when-empty` every minute, so the single `schedule:run` cron is enough. Background license checks and invoice SMS are queued; the renew-page **Check again** button (`?force=1`) is explicit and runs synchronously so it answers immediately. Details, local sync fallback, and what stays synchronous (PDF/export/import/image re-encode): `docs/queue-and-scheduler.md`. 
+
+### 7. Connect to Tools Management (license)
+
+1. Deploy Tools Management first (see its README) on the main domain, with the same `LAVERKHATA_LICENSE_SECRET`.
+2. In this POS `.env`, set `LAVERKHATA_ADMIN_URL` to the Tools Management URL (HTTPS, no trailing path) and `LAVERKHATA_DOMAIN` to this client's subdomain.
+3. Run `php artisan config:cache` after any `.env` change.
+4. Open the POS and log in as the owner once. The POS registers itself automatically and appears in Tools Management → **POS** with 2 store slots and a 1-month expiry. Edit slots/renewal amount there; use **Extend +1 Month / +1 Year** after payment and **Disable/Enable** when needed.
+5. Localhost / `127.0.0.1` and installs without the admin URL/secret never block — that is only for local development.
+
+### 8. First-login setup inside the POS
+
+1. Log in with the provisioned owner account and change the temporary credentials immediately.
+2. Settings: set company name/logo, **Notification Number** (subscription expiry SMS), and store Retail Address / Email / Hotline for invoices.
+3. Settings → SMS: enable SMS, choose the provider (BulkSMS BD / Alpha SMS / Custom API), enter the shop's own gateway API key and sender ID, then send a test invoice SMS.
+4. Create stores and manager accounts, add payment options, and confirm the store-slot limit matches Tools Management.
+
+### 9. SSL and Cloudflare (recommended)
+
+- Enable AutoSSL for the subdomain and force HTTPS redirect.
+- If using Cloudflare: SSL mode **Full (Strict)**, WAF on, rate-limit the login endpoints, and bypass cache for `/api/*`.
+
+### 10. Verify before handing over
+
+```bash
+php artisan about
+php artisan migrate:status
+php artisan schedule:list
+php artisan queue:failed
+php artisan backup:run
+php artisan audit:verify
+php artisan integrity:verify
+```
+
+Then in the browser: owner login, manager login, create a test invoice (stock decreases, SMS arrives, public invoice link `https://shop.example.com/INV-000001` opens), and confirm the client appears in Tools Management → POS.
+
+### 11. Backups
+
+- The scheduler runs `backup:run` daily at 02:00; also enable cPanel/host backups for files + database.
+- Download a backup off-server regularly and test a restore (`php artisan restore:drill`) before you need it.
+- Back up `.env` separately and privately — a database restore without the same `APP_KEY` cannot decrypt stored secrets.
+
+### 12. Updating / redeploying a live client
+
+1. Back up files + database first.
+2. On your PC: pull/build (`cd frontend && npm ci && npm run build`).
+3. Upload changed code and the new `public/build/`. Do not overwrite the client's `.env`, `storage/`, or uploaded files.
+4. On the server:
+
+```bash
+php artisan down
+composer install --no-dev --optimize-autoloader
+php artisan migrate --force
+php artisan config:cache
+php artisan route:cache
+php artisan view:cache
+php artisan queue:restart
+php artisan up
+```
+
+5. Smoke-test login + invoice creation, then check `storage/logs/laravel.log` and `php artisan queue:failed`.
+
+### 13. Troubleshooting
+
+- **500 error / blank page:** check `storage/logs/laravel.log`; confirm document root is `public/`, PHP version/extensions, and `storage/` + `bootstrap/cache/` permissions. Temporarily set `APP_DEBUG=true` only while debugging, then turn it off and re-run `php artisan config:cache`.
+- **Old UI after update:** re-upload `public/build`, then hard-refresh (Ctrl+F5). The build output is not in git.
+- **SMS not sending:** confirm the queue cron is running, check `php artisan queue:failed`, then verify SMS settings, gateway balance, and sender ID.
+- **POS shows subscription expired:** check Tools Management → POS (status/expiry), confirm both `.env` secrets match, both sites use HTTPS, and server clocks are synced. Use **Check again** on the expired page after extending.
+- **Client not appearing in Tools Management:** owner must log in once after `LAVERKHATA_ADMIN_URL` / secret / domain are set and config is cached; check the queue cron and logs.
+- **Migration error about duplicate manager email/username:** rename the duplicates first, then re-run `php artisan migrate --force`.

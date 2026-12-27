@@ -37,6 +37,8 @@ final class OwnerPurchaseController extends Controller
             'invoice_date' => ['nullable', 'date'],
             'invoice_amount' => ['required', 'numeric', 'min:0'],
             'paid_amount' => ['required', 'numeric', 'min:0', 'lte:invoice_amount'],
+        ], [], [
+            'items.*.sale' => 'MRP',
         ]);
 
         $invoiceAmount = round((float) $validated['invoice_amount'], 2);
@@ -71,6 +73,8 @@ final class OwnerPurchaseController extends Controller
         $purchase = $this->findOwnedPurchase($owner, $id);
         $validated = $request->validate($this->itemRules() + [
             'store_id' => ['required', 'string'],
+        ], [], [
+            'items.*.sale' => 'MRP',
         ]);
 
         $store = Store::query()->find($validated['store_id']);
