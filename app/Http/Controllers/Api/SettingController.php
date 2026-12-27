@@ -32,7 +32,7 @@ final class SettingController extends Controller
             'keep_cart' => false,
         ];
 
-        return response()->json(['data' => array_merge($defaults, $settings)]);
+        return response()->json(['data' => array_merge($defaults, $settings, ['retail_address' => $store->retail_address, 'email' => $store->email, 'phone' => $store->phone])]);
     }
 
     public function update(Request $request): JsonResponse
@@ -43,7 +43,7 @@ final class SettingController extends Controller
             'discount_cap_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'warranty_months_default' => ['nullable', 'integer', 'min:0', 'max:60'],
             'invoice_prefix' => ['nullable', 'string', 'max:10'],
-            'keep_cart' => ['nullable', 'boolean'],
+            'keep_cart' => ['nullable', 'boolean'], 'retail_address' => ['sometimes', 'nullable', 'string', 'max:255'], 'email' => ['sometimes', 'nullable', 'email', 'max:255'], 'phone' => ['sometimes', 'nullable', 'string', 'max:20'],
         ]);
 
         $store = $this->resolveOwnedStore($request, $validated['store_id']);
@@ -69,7 +69,9 @@ final class SettingController extends Controller
         }
 
         $store->settings_json = $settings;
+        foreach (['retail_address', 'email', 'phone'] as $key) { if (array_key_exists($key, $validated)) { $v = $validated[$key]; $store->{$key} = ($v === null || trim($v) === '') ? null : trim($v); } }
         $store->save();
+        $settings = array_merge($settings, ['retail_address' => $store->retail_address, 'email' => $store->email, 'phone' => $store->phone]);
 
         $this->audit->record('setting.update', 'store_settings', $store->id, $before, $settings);
 

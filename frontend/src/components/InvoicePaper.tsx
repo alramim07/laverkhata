@@ -19,6 +19,9 @@ export interface InvoicePaperData {
   storeAddress?: string
   storeEmail?: string
   storeHotline?: string
+  retailAddress?: string
+  email?: string
+  phone?: string
   customerName?: string
   customerMobile?: string
   customerAddress?: string
@@ -47,8 +50,12 @@ export default function InvoicePaper({ data }: { data: InvoicePaperData }) {
   const paid = data.payments.reduce((sum, payment) => sum + payment.amount, 0)
   const due = Math.max(total - paid, 0)
 
+  const retailAddress = data.retailAddress || data.storeAddress
+  const email = data.email || data.storeEmail
+  const phone = data.phone || data.storeHotline
+
   return (
-    <div className="w-full overflow-hidden bg-white text-black shadow-xl" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
+    <div className="invoice-paper w-full overflow-hidden bg-white text-black shadow-xl" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
       <div className="relative px-4 pt-3">
         <h2 className="text-center text-lg font-bold tracking-wide">INVOICE</h2>
         <span className="absolute right-4 top-3 text-sm">Mushok-6.3</span>
@@ -64,11 +71,11 @@ export default function InvoicePaper({ data }: { data: InvoicePaperData }) {
               {data.storeName.slice(0, 2).toUpperCase()}
             </div>
           )}
-          <div className="text-sm leading-relaxed">
-            <p className="text-base font-bold">{data.storeName}</p>
-            {data.storeAddress ? <p>Retail Address: {data.storeAddress}</p> : null}
-            {data.storeEmail ? <p>Email: {data.storeEmail}</p> : null}
-            {data.storeHotline ? <p>HOTLINE: {data.storeHotline}</p> : null}
+          <div className="min-w-0 flex-1 text-sm leading-relaxed">
+            <p className="break-words text-base font-bold">{data.storeName}</p>
+            {retailAddress ? <p className="break-words">Retail Address: {retailAddress}</p> : null}
+            {email ? <p className="break-all">Email: {email}</p> : null}
+            {phone ? <p className="break-words">HOTLINE: {phone}</p> : null}
           </div>
         </div>
 
@@ -185,11 +192,11 @@ export default function InvoicePaper({ data }: { data: InvoicePaperData }) {
       </div>
 
       {/* Signatures */}
-      <div className="flex items-end justify-between px-8 pb-2 pt-6 text-sm font-bold">
+      <div className="invoice-signatures flex items-end justify-between px-8 pb-2 pt-6 text-sm font-bold">
         <div className="w-40 border-t-2 border-black pt-1 text-center">Customer Signature</div>
         <div className="w-40 border-t-2 border-black pt-1 text-center">Issued By</div>
       </div>
-      <p className="pb-4 text-center text-[13px]">Please Retain This Receipt As Proof of Purchase For Warranty Purposes</p>
+      <p className="invoice-footer-note pb-4 text-center text-[13px]">Please Retain This Receipt As Proof of Purchase For Warranty Purposes</p>
     </div>
   )
 }

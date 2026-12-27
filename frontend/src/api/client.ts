@@ -18,6 +18,9 @@ export type OwnerSummary = {
     name: string
     slug: string
     status: string
+    retail_address?: string | null
+    email?: string | null
+    phone?: string | null
     manager_count: number
     managers?: Array<{
       id: string

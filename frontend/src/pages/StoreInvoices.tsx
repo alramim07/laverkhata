@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { api, resolveStoreId } from '../api/client'
+import { api, resolveStoreId, type OwnerSummary } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import InvoicePaper from '../components/InvoicePaper'
 
@@ -16,6 +16,9 @@ interface InvoiceRow {
   paid_amount?: string | number
   due_amount?: string | number
   created_at?: string
+  store_retail_address?: string | null
+  store_email?: string | null
+  store_phone?: string | null
 }
 
 interface InvoicePreview extends InvoiceRow {
@@ -23,7 +26,13 @@ interface InvoicePreview extends InvoiceRow {
   discount_amount?: string | number
   warranty_months?: string | number
   customer_address?: string | null
-  store?: { name?: string; slug?: string } | null
+  store?: {
+    name?: string
+    slug?: string
+    retail_address?: string | null
+    email?: string | null
+    phone?: string | null
+  } | null
   customer?: { name?: string; mobile?: string | null; address?: string | null } | null
   items?: Array<{
     product_name?: string
@@ -59,6 +68,39 @@ function readCompanyLogo(): string | null {
   }
 }
 
+interface StoreContactInfo {
+  name?: string
+  retailAddress: string
+  email: string
+  phone: string
+}
+
+// Fallback store contact from locally saved settings, used when the
+// owner summary is unavailable (e.g. a manager session) or a field is empty.
+function readLocalStoreContact(): StoreContactInfo {
+  const empty: StoreContactInfo = { retailAddress: '', email: '', phone: '' }
+  try {
+    const raw = localStorage.getItem('laverkhata.settings')
+    if (!raw) return empty
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const pick = (...keys: string[]): string => {
+      for (const key of keys) {
+        const value = parsed[key]
+        if (typeof value === 'string' && value.trim()) return value.trim()
+      }
+      return ''
+    }
+    return {
+      name: pick('storeName', 'store_name', 'companyName', 'company_name') || undefined,
+      retailAddress: pick('retailAddress', 'retail_address', 'storeRetailAddress', 'store_retail_address', 'address'),
+      email: pick('email', 'storeEmail', 'store_email', 'companyEmail'),
+      phone: pick('phone', 'storePhone', 'store_phone', 'mobile', 'contactNumber', 'contact_number'),
+    }
+  } catch {
+    return empty
+  }
+}
+
 function money(value: string | number | undefined | null): string {
   const n = Number(value ?? 0)
   return Number.isFinite(n) ? n.toFixed(2) : '0.00'
@@ -71,6 +113,7 @@ export default function StoreInvoices() {
   const [invoices, setInvoices] = useState<InvoiceRow[]>([])
   const [preview, setPreview] = useState<InvoicePreview | null>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
+  const [currentStore, setCurrentStore] = useState<StoreContactInfo>(() => readLocalStoreContact())
 
   // Create Invoice
   const [imeiSearch, setImeiSearch] = useState('')
@@ -136,6 +179,21 @@ export default function StoreInvoices() {
       const targetId = await resolveStoreId(storeSlug)
       if (!targetId) return
       setStoreId(targetId)
+      // Current store contact for the live invoice preview; local settings
+      // remain the fallback per field (and entirely for manager sessions).
+      const summary = await api<OwnerSummary>('/api/v1/owner/summary').catch(() => null)
+      const matchedStore = summary?.store_list?.find(
+        (store) => store.slug === storeSlug || store.id === targetId,
+      )
+      if (matchedStore) {
+        const local = readLocalStoreContact()
+        setCurrentStore({
+          name: matchedStore.name || local.name,
+          retailAddress: matchedStore.retail_address || local.retailAddress,
+          email: matchedStore.email || local.email,
+          phone: matchedStore.phone || local.phone,
+        })
+      }
       const payRes = await api<
         | { data?: Array<{ id: string; name: string; type?: string }> }
         | Array<{ id: string; name: string; type?: string }>
@@ -369,14 +427,17 @@ export default function StoreInvoices() {
     .join(' ')
 
   const livePreviewData = {
-    storeName: storeDisplayName,
+    storeName: currentStore.name || storeDisplayName,
+    retailAddress: currentStore.retailAddress,
+    email: currentStore.email,
+    phone: currentStore.phone,
     logoUrl: readCompanyLogo(),
     customerName,
     customerMobile: customerNumber,
     customerAddress,
     date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-'),
     receiptNo: '',
-    salesPerson: storeDisplayName,
+    salesPerson: currentStore.name || storeDisplayName,
     items: imeiSearch.trim()
       ? [
           {
@@ -921,7 +982,10 @@ export default function StoreInvoices() {
             <div id="modal-invoice-paper">
             <InvoicePaper
               data={{
-                storeName: preview.store?.name || storeDisplayName,
+                storeName: preview.store?.name || currentStore.name || storeDisplayName,
+                retailAddress: preview.store_retail_address || preview.store?.retail_address || currentStore.retailAddress,
+                email: preview.store_email || preview.store?.email || currentStore.email,
+                phone: preview.store_phone || preview.store?.phone || currentStore.phone,
                 logoUrl: readCompanyLogo(),
                 customerName: preview.customer?.name || preview.customer_name || '',
                 customerMobile: preview.customer?.mobile || preview.customer_number || '',

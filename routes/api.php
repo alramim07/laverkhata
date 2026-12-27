@@ -52,6 +52,8 @@ Route::prefix('v1')->group(function (): void {
 
         Route::post('stores', [StoreController::class, 'store'])
             ->middleware(['owner.only', 'must.change.credentials', 'rate.limit:store_create']);
+        Route::put('stores/{storeId}', [StoreController::class, 'update'])
+            ->middleware(['owner.only', 'must.change.credentials']);
 
         Route::get('managers', [ManagerController::class, 'index'])
             ->middleware(['owner.only', 'must.change.credentials']);

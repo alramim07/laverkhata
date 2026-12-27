@@ -32,7 +32,7 @@ final class OwnerDashboardController extends Controller
         $stores = Store::query()
             ->where('owner_id', $owner->id)
             ->orderBy('name')
-            ->get(['id', 'name', 'slug', 'status']);
+            ->get(['id', 'name', 'slug', 'status', 'retail_address', 'email', 'phone']);
 
         $managersByStore = Manager::query()
             ->where(function ($query) use ($owner, $stores) {
@@ -51,7 +51,7 @@ final class OwnerDashboardController extends Controller
                 'name' => $store->name,
                 'slug' => $store->slug,
                 'status' => $store->status,
-                'manager_count' => $managers->count(),
+                'retail_address' => $store->retail_address, 'email' => $store->email, 'phone' => $store->phone, 'manager_count' => $managers->count(),
                 'managers' => $managers->map(static fn (Manager $manager): array => [
                     'id' => $manager->id,
                     'name' => $manager->name,

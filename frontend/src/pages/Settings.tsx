@@ -29,12 +29,18 @@ export default function Settings() {
   const [currentPassword, setCurrentPassword] = useState('')
   const [adminPassword, setAdminPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [notificationNumber, setNotificationNumber] = useState('')
+  const [smsAlertsEnabled, setSmsAlertsEnabled] = useState(true)
+  const [notificationSaving, setNotificationSaving] = useState(false)
 
   // 3. Store Name & Slug
   const [stores, setStores] = useState<OwnerSummary['store_list']>([])
   const [selectedStoreId, setSelectedStoreId] = useState('')
   const [storeNameInput, setStoreNameInput] = useState('')
   const [storeSlugPreview, setStoreSlugPreview] = useState('')
+  const [storeRetailAddress, setStoreRetailAddress] = useState('')
+  const [storeEmail, setStoreEmail] = useState('')
+  const [storePhone, setStorePhone] = useState('')
 
   // 4. Store Manager Credentials
   const [managers, setManagers] = useState<ManagerItem[]>(() => {
@@ -118,6 +124,9 @@ export default function Settings() {
           setSelectedStoreId(String(first.id))
           setStoreNameInput(first.name)
           setStoreSlugPreview(first.slug || toSlug(first.name))
+          setStoreRetailAddress(first.retail_address ?? '')
+          setStoreEmail(first.email ?? '')
+          setStorePhone(first.phone ?? '')
         }
       } catch {
         // keep local state if API is unavailable
@@ -155,11 +164,15 @@ export default function Settings() {
     void (async () => {
       try {
         const res = await api<{
-          data?: { company_name?: string | null; logo_url?: string | null }
+          data?: { company_name?: string | null; logo_url?: string | null; notification_number?: string | null; sms_alerts_enabled?: boolean }
           company_name?: string | null
           logo_url?: string | null
+          notification_number?: string | null
+          sms_alerts_enabled?: boolean
         }>('/api/v1/branding')
         const branding = res.data ?? res
+        setNotificationNumber(branding.notification_number ?? '')
+        setSmsAlertsEnabled(branding.sms_alerts_enabled !== false)
         const serverName = branding.company_name?.trim() ? branding.company_name : ''
         const serverLogo = branding.logo_url?.trim() ? branding.logo_url : null
 
@@ -268,12 +281,23 @@ export default function Settings() {
     }
   }
 
+  async function handleSaveNotification() {
+    setErrorMessage(null); setStatusMessage(null); setNotificationSaving(true)
+    try {
+      await api('/api/v1/branding', { method: 'PUT', body: JSON.stringify({ notification_number: notificationNumber.trim(), sms_alerts_enabled: smsAlertsEnabled }) })
+      setStatusMessage('Notification settings saved.')
+    } catch (err) { setErrorMessage(err instanceof Error ? err.message : 'Could not save notification settings.') } finally { setNotificationSaving(false) }
+  }
+
   function handleStoreSelect(id: string) {
     setSelectedStoreId(id)
     const found = stores.find((s) => String(s.id) === id)
     if (found) {
       setStoreNameInput(found.name)
       setStoreSlugPreview(found.slug || toSlug(found.name))
+      setStoreRetailAddress(found.retail_address ?? '')
+      setStoreEmail(found.email ?? '')
+      setStorePhone(found.phone ?? '')
     }
   }
 
@@ -294,23 +318,20 @@ export default function Settings() {
 
     const updatedStores = stores.map((s) =>
       String(s.id) === selectedStoreId
-        ? { ...s, name: storeNameInput.trim(), slug: storeSlugPreview }
+        ? { ...s, name: storeNameInput.trim(), slug: storeSlugPreview, retail_address: storeRetailAddress.trim(), email: storeEmail.trim(), phone: storePhone.trim() }
         : s,
     )
     setStores(updatedStores)
 
     if (selectedStoreId) {
       try {
-        await api('/api/v1/settings', {
-          method: 'POST',
-          body: JSON.stringify({
-            store_id: Number(selectedStoreId),
-            store_name: storeNameInput.trim(),
-            slug: storeSlugPreview,
-          }),
+        await api(`/api/v1/stores/${selectedStoreId}`, {
+          method: 'PUT',
+          body: JSON.stringify({ retail_address: storeRetailAddress.trim(), email: storeEmail.trim(), phone: storePhone.trim() }),
         })
-      } catch {
-        // local state updated even if backend settings keys differ
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : 'Could not save store details.')
+        return
       }
     }
 
@@ -600,13 +621,29 @@ export default function Settings() {
           </div>
         </div>
 
-        <div>
-          <button
-            type="submit"
-            className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand hover:opacity-95 transition"
-          >
-            Update Credentials
-          </button>
+        <div className="grid gap-5 sm:grid-cols-2">
+          <div>
+            <label className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-ink-dark">Notification Number
+              <span className="group relative inline-flex">
+                <button type="button" aria-label="What is Notification Number?" className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-primary/15 text-xs font-bold text-brand-deep">?</button>
+                <span className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 w-64 -translate-x-1/2 rounded-xl bg-ink-dark px-3 py-2 text-xs font-normal text-white opacity-0 shadow-lg transition group-hover:opacity-100">Enter the mobile number where you want to receive subscription expiry SMS alerts before your POS expires (7 days before, 3 days before, and on the expiry date).</span>
+              </span>
+            </label>
+            <input type="tel" value={notificationNumber} onChange={(e) => setNotificationNumber(e.target.value)} placeholder="e.g. 01XXXXXXXXX" className="w-full rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary" />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-ink-dark">SMS Alerts</label>
+            <label className="flex items-center gap-3 cursor-pointer pt-1">
+              <button type="button" role="switch" aria-checked={smsAlertsEnabled} onClick={() => setSmsAlertsEnabled(!smsAlertsEnabled)} className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${smsAlertsEnabled ? 'bg-gradient-to-r from-[#1689D8] to-[#0B4F8A]' : 'bg-silver-muted/70'}`}>
+                <span className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${smsAlertsEnabled ? 'left-[22px]' : 'left-0.5'}`} />
+              </button>
+              <span className="text-sm text-ink-dark">{smsAlertsEnabled ? 'On — expiry SMS will be sent' : 'Off — no expiry SMS'}</span>
+            </label>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <button type="submit" className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand hover:opacity-95 transition">Update Credentials</button>
+          <button type="button" disabled={notificationSaving} onClick={() => void handleSaveNotification()} className="rounded-xl border border-brand-primary/40 bg-white/80 px-5 py-2.5 text-sm font-semibold text-brand-deep hover:bg-white transition disabled:opacity-60">{notificationSaving ? 'Saving…' : 'Save Notification Settings'}</button>
         </div>
       </form>
 
@@ -657,13 +694,23 @@ export default function Settings() {
           </div>
         </div>
 
+        <div className="grid gap-5 sm:grid-cols-3">
+          <div className="sm:col-span-3 lg:col-span-1">
+            <label className="block text-sm font-medium text-ink-dark mb-1.5">Retail Address</label>
+            <input type="text" value={storeRetailAddress} onChange={(e) => setStoreRetailAddress(e.target.value)} placeholder="e.g. Level: 04, Block: C, Shop: 18B, Jamuna Future Park, Dhaka" className="w-full rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary" />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-ink-dark mb-1.5">Store Email</label>
+            <input type="email" value={storeEmail} onChange={(e) => setStoreEmail(e.target.value)} placeholder="store@example.com" className="w-full rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary" />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-ink-dark mb-1.5">Store Phone (Hotline)</label>
+            <input type="tel" value={storePhone} onChange={(e) => setStorePhone(e.target.value)} placeholder="e.g. 01XXXXXXXXX" className="w-full rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary" />
+          </div>
+        </div>
+        <p className="text-xs text-text-muted">Retail Address, Email and Hotline appear on the invoice header.</p>
         <div>
-          <button
-            type="submit"
-            className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand hover:opacity-95 transition"
-          >
-            Update Store
-          </button>
+          <button type="submit" className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand hover:opacity-95 transition">Update Store</button>
         </div>
       </form>
 

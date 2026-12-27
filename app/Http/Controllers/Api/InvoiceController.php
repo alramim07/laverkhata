@@ -56,7 +56,7 @@ final class InvoiceController extends Controller
                 ...$this->serializeInvoice($invoice),
                 'company_name' => $branding['company_name'],
                 'logo_url' => $branding['logo_url'],
-                'store_name' => $branding['store_name'],
+                'store_name' => $branding['store_name'], 'store_retail_address' => $branding['store_retail_address'], 'store_email' => $branding['store_email'], 'store_phone' => $branding['store_phone'], 'branding' => $branding,
             ])
             ->values();
 
@@ -89,10 +89,7 @@ final class InvoiceController extends Controller
             'logo_url' => $branding['logo_url'],
             'store_name' => $branding['store_name'],
             'branding' => $branding,
-            'store' => [
-                'name' => $invoice->store?->name ?? $store->name,
-                'slug' => $invoice->store?->slug ?? $store->slug,
-            ],
+            'store_retail_address' => $branding['store_retail_address'], 'store_email' => $branding['store_email'], 'store_phone' => $branding['store_phone'], 'store' => ['name' => $invoice->store?->name ?? $store->name, 'slug' => $invoice->store?->slug ?? $store->slug, 'retail_address' => $branding['store_retail_address'], 'email' => $branding['store_email'], 'phone' => $branding['store_phone']],
             'customer' => $invoice->customer ? [
                 'id' => $invoice->customer->id,
                 'name' => $invoice->customer->name,
@@ -323,7 +320,7 @@ final class InvoiceController extends Controller
             'sms_status' => $smsStatus,
             'company_name' => $this->brandingFor($store)['company_name'],
             'logo_url' => $this->brandingFor($store)['logo_url'],
-            'store_name' => $store->name,
+            'store_name' => $store->name, 'store_retail_address' => $store->retail_address, 'store_email' => $store->email, 'store_phone' => $store->phone, 'branding' => $this->brandingFor($store),
             'public_link' => url('/'.rawurlencode((string) $invoice->invoice_number)),
         ]], 201);
     }
@@ -361,10 +358,7 @@ final class InvoiceController extends Controller
 
         return response()->json(['data' => [
             ...$this->serializeInvoice($invoice),
-            'store' => [
-                'name' => $invoice->store?->name,
-                'slug' => $invoice->store?->slug,
-            ],
+            'store_retail_address' => $branding['store_retail_address'], 'store_email' => $branding['store_email'], 'store_phone' => $branding['store_phone'], 'store' => ['name' => $invoice->store?->name, 'slug' => $invoice->store?->slug, 'retail_address' => $branding['store_retail_address'], 'email' => $branding['store_email'], 'phone' => $branding['store_phone']],
             'store_name' => $invoice->store?->name,
             'company_name' => $branding['company_name'],
             'logo_url' => $branding['logo_url'],
@@ -786,7 +780,7 @@ final class InvoiceController extends Controller
         return [
             'company_name' => $branding['company_name'] ?? $storeSettings['company_name'] ?? $owner?->name,
             'logo_url' => $branding['logo_url'] ?? $storeSettings['logo_url'] ?? $storeSettings['logo'] ?? null,
-            'store_name' => $store?->name,
+            'store_name' => $store?->name, 'store_retail_address' => $store?->retail_address, 'store_email' => $store?->email, 'store_phone' => $store?->phone,
         ];
     }
 

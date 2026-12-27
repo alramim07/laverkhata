@@ -21,6 +21,9 @@ class Store extends Model
         'slug',
         'status',
         'settings_json',
+        'retail_address',
+        'email',
+        'phone',
     ];
 
     protected function casts(): array

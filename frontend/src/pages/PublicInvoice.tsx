@@ -12,8 +12,19 @@ interface PublicInvoiceData {
   warranty_months?: string | number
   remarks?: string | null
   created_at?: string
-  store?: { name?: string; slug?: string; logo?: string | null; logo_url?: string | null } | null
+  store?: {
+    name?: string
+    slug?: string
+    logo?: string | null
+    logo_url?: string | null
+    retail_address?: string | null
+    email?: string | null
+    phone?: string | null
+  } | null
   store_name?: string
+  store_retail_address?: string | null
+  store_email?: string | null
+  store_phone?: string | null
   company_logo?: string | null
   logo_url?: string | null
   logo?: string | null
@@ -129,6 +140,9 @@ export default function PublicInvoice() {
               <InvoicePaper
                 data={{
                   storeName: invoice.store?.name || invoice.store_name || 'Store',
+                  retailAddress: invoice.store_retail_address || invoice.store?.retail_address || '',
+                  email: invoice.store_email || invoice.store?.email || '',
+                  phone: invoice.store_phone || invoice.store?.phone || '',
                   logoUrl:
                     invoice.company_logo ||
                     invoice.logo_url ||

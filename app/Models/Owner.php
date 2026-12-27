@@ -32,6 +32,8 @@ class Owner extends Model implements AuthenticatableContract, AuthorizableContra
         'must_change_password',
         'sms_settings_json',
         'branding_json',
+        'notification_number',
+        'sms_alerts_enabled',
     ];
 
     protected $hidden = ['password', 'sms_settings_json'];
@@ -44,6 +46,7 @@ class Owner extends Model implements AuthenticatableContract, AuthorizableContra
             'must_change_password' => 'boolean',
             'sms_settings_json' => 'array',
             'branding_json' => 'array',
+            'sms_alerts_enabled' => 'boolean',
         ];
     }
 

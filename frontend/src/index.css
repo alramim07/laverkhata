@@ -150,8 +150,21 @@ body {
   color: white;
 }
 
-/* Invoice print: only the marked invoice paper prints */
+/* Invoice print: one A4 page, no browser URL/date/page-number header-footer.
+   @page margin 0 removes Chrome/Brave header+footer; paper padding replaces it. */
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    background: #fff !important;
+  }
   body * {
     visibility: hidden;
   }
@@ -160,13 +173,38 @@ body {
     visibility: visible;
   }
   .invoice-printing {
-    position: absolute;
-    inset: 0;
-    width: 100%;
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 210mm !important;
+    max-width: 210mm !important;
+    height: 296mm !important;
+    max-height: 296mm !important;
+    overflow: hidden !important;
+    margin: 0 !important;
+    padding: 8mm 10mm !important;
+    box-sizing: border-box !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    page-break-after: avoid !important;
+    break-after: avoid !important;
   }
-  @page {
-    size: A4;
-    margin: 10mm;
+  .invoice-printing .invoice-paper {
+    display: flex !important;
+    flex-direction: column !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    overflow: hidden !important;
+    box-shadow: none !important;
+  }
+  .invoice-printing .invoice-signatures {
+    margin-top: auto !important;
+  }
+  .invoice-printing .invoice-footer-note {
+    text-align: center !important;
+    padding-bottom: 0 !important;
   }
 }
 
