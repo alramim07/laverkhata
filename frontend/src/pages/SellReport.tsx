@@ -14,6 +14,14 @@ interface SellReportRow {
   total_due?: string | number
 }
 
+interface PaymentBreakdownRow {
+  method: string
+  amount?: string | number
+  share_percent?: string | number
+  transactions?: number
+  invoices?: number
+}
+
 interface SellReportData {
   period?: string
   store_name?: string | null
@@ -25,6 +33,9 @@ interface SellReportData {
     total_discount?: string | number
   }
   rows?: SellReportRow[]
+  payment_breakdown?: PaymentBreakdownRow[]
+  payment_breakdown_total?: string | number
+  payment_breakdown_invoices?: number
 }
 
 const PERIODS: { key: Period; label: string }[] = [
@@ -123,6 +134,26 @@ export default function SellReport() {
     { invoices: 0, sales: 0, paid: 0, due: 0 },
   )
 
+  // Payment method breakdown for the selected period/store. The backend
+  // aggregates it from the same invoices as the rows; share is recomputed
+  // here from the amounts so the bars always add up to the total paid.
+  const paymentBreakdown = [...(report?.payment_breakdown ?? [])]
+    .map((row) => ({
+      method: row.method || 'Unknown',
+      amount: Number(row.amount) || 0,
+      transactions: Number(row.transactions) || 0,
+      invoices: Number(row.invoices) || 0,
+    }))
+    .sort((a, b) => b.amount - a.amount || a.method.localeCompare(b.method))
+  const paymentBreakdownTotal =
+    Number(report?.payment_breakdown_total) ||
+    paymentBreakdown.reduce((sum, row) => sum + row.amount, 0)
+  const paymentBreakdownInvoices =
+    Number(report?.payment_breakdown_invoices) ||
+    paymentBreakdown.reduce((sum, row) => sum + row.invoices, 0)
+  const shareOf = (amount: number) =>
+    paymentBreakdownTotal > 0 ? (amount / paymentBreakdownTotal) * 100 : 0
+
   function exportExcel() {
     const header = showStoreColumn
       ? ['Period', 'Store', 'Invoices', 'Total Sales', 'Paid', 'Due']
@@ -138,6 +169,31 @@ export default function SellReport() {
       ? ['Total', '', totals.invoices, totals.sales.toFixed(2), totals.paid.toFixed(2), totals.due.toFixed(2)]
       : ['Total', totals.invoices, totals.sales.toFixed(2), totals.paid.toFixed(2), totals.due.toFixed(2)]
     lines.push(totalCells.map(csvCell).join(','))
+    lines.push('')
+    lines.push(csvCell('Payment Method Breakdown'))
+    if (paymentBreakdown.length === 0) {
+      lines.push(csvCell('No payments in this period.'))
+    } else {
+      lines.push(['Payment Method', 'Amount', 'Share %', 'Transactions', 'Invoices'].map(csvCell).join(','))
+      for (const row of paymentBreakdown) {
+        lines.push(
+          [row.method, row.amount.toFixed(2), shareOf(row.amount).toFixed(1), row.transactions, row.invoices]
+            .map(csvCell)
+            .join(','),
+        )
+      }
+      lines.push(
+        [
+          'Total Paid',
+          paymentBreakdownTotal.toFixed(2),
+          paymentBreakdownTotal > 0 ? '100.0' : '0.0',
+          paymentBreakdown.reduce((sum, row) => sum + row.transactions, 0),
+          paymentBreakdownInvoices,
+        ]
+          .map(csvCell)
+          .join(','),
+      )
+    }
     const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
@@ -158,6 +214,11 @@ export default function SellReport() {
         (row) => `<tr><td>${escapeHtml(row.label)}</td>${showStoreColumn ? `<td>${escapeHtml(row.store_name || '')}</td>` : ''}<td class="num">${row.invoices ?? 0}</td><td class="num">${money(row.total_sales)}</td><td class="num">${money(row.total_paid)}</td><td class="num">${money(row.total_due)}</td></tr>`,
       )
       .join('')
+    const paymentRows = paymentBreakdown
+      .map(
+        (row) => `<tr><td>${escapeHtml(row.method)}</td><td class="num">${row.amount.toFixed(2)}</td><td class="num">${shareOf(row.amount).toFixed(1)}%</td><td class="num">${row.transactions}</td><td class="num">${row.invoices}</td></tr>`,
+      )
+      .join('')
     printWindow.document.write(`<!DOCTYPE html>
 <html><head><title>Sell Report</title><style>
 body{font-family:Arial,sans-serif;color:#111;padding:24px}
@@ -166,6 +227,7 @@ table{width:100%;border-collapse:collapse;margin-top:16px;font-size:13px}
 th,td{border:1px solid #ccc;padding:8px;text-align:left} th{background:#f0f6fc}
 .num{text-align:right} tfoot td{font-weight:bold;background:#f0f6fc}
 .summary{margin-top:12px;font-size:14px}
+h2{margin:24px 0 0;font-size:16px}
 </style></head><body>
 <h1>Sell Report</h1>
 <p>Store: ${escapeHtml(selectedStoreName)}</p>
@@ -175,6 +237,10 @@ th,td{border:1px solid #ccc;padding:8px;text-align:left} th{background:#f0f6fc}
 <table><thead><tr><th>Period</th>${storeHeader}<th class="num">Invoices</th><th class="num">Total Sales</th><th class="num">Paid</th><th class="num">Due</th></tr></thead>
 <tbody>${bodyRows || `<tr><td colspan="${showStoreColumn ? 6 : 5}">No sales in this period.</td></tr>`}</tbody>
 <tfoot><tr><td>Total</td>${showStoreColumn ? '<td></td>' : ''}<td class="num">${totals.invoices}</td><td class="num">${totals.sales.toFixed(2)}</td><td class="num">${totals.paid.toFixed(2)}</td><td class="num">${totals.due.toFixed(2)}</td></tr></tfoot></table>
+<h2>Payment Method Breakdown</h2>
+<table><thead><tr><th>Payment Method</th><th class="num">Amount</th><th class="num">Share</th><th class="num">Transactions</th><th class="num">Invoices</th></tr></thead>
+<tbody>${paymentRows || '<tr><td colspan="5">No payments in this period.</td></tr>'}</tbody>
+<tfoot><tr><td>Total Paid</td><td class="num">${paymentBreakdownTotal.toFixed(2)}</td><td class="num">${paymentBreakdownTotal > 0 ? '100.0' : '0.0'}%</td><td class="num">${paymentBreakdown.reduce((sum, row) => sum + row.transactions, 0)}</td><td class="num">${paymentBreakdownInvoices}</td></tr></tfoot></table>
 </body></html>`)
     printWindow.document.close()
     printWindow.focus()
@@ -278,6 +344,71 @@ th,td{border:1px solid #ccc;padding:8px;text-align:left} th{background:#f0f6fc}
           </section>
         ))}
       </div>
+
+      <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-semibold text-ink-dark">Payment Method Breakdown</h2>
+            <p className="mt-1 text-sm text-text-muted">
+              How customers paid — {periodLabel.toLowerCase()} sales, {selectedStoreName}.
+            </p>
+          </div>
+          <p className="text-sm text-text-muted">
+            Total Paid:{' '}
+            <span className="font-bold text-ink-dark">
+              {loading ? '…' : paymentBreakdownTotal.toFixed(2)}
+            </span>
+          </p>
+        </div>
+        {loading ? (
+          <p className="py-8 text-center text-sm text-text-muted">Loading payment breakdown…</p>
+        ) : paymentBreakdown.length === 0 ? (
+          <div className="rounded-2xl border-2 border-dashed border-silver-muted bg-white/40 px-6 py-10 text-center">
+            <p className="text-base font-medium text-ink-dark">No payments in this period</p>
+            <p className="mt-1 text-sm text-text-muted">
+              Cash, bank and mobile banking payments will appear here once sales are paid.
+            </p>
+          </div>
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {paymentBreakdown.map((row) => {
+              const share = shareOf(row.amount)
+              return (
+                <article
+                  key={row.method}
+                  className="rounded-2xl border border-white/80 bg-white/70 p-5 shadow-sm"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <h3 className="font-bold text-ink-dark">{row.method}</h3>
+                    <span className="rounded-full bg-brand-primary/10 px-2.5 py-1 text-xs font-bold text-brand-deep">
+                      {share.toFixed(1)}%
+                    </span>
+                  </div>
+                  <p className="mt-2 text-2xl font-bold text-ink-dark">{row.amount.toFixed(2)}</p>
+                  <p className="mt-1 text-xs text-text-muted">
+                    {row.transactions} {row.transactions === 1 ? 'transaction' : 'transactions'}
+                    {' · '}
+                    {row.invoices} {row.invoices === 1 ? 'invoice' : 'invoices'}
+                  </p>
+                  <div
+                    className="mt-3 h-2 overflow-hidden rounded-full bg-silver-muted/40"
+                    role="progressbar"
+                    aria-label={`${row.method} share of total paid`}
+                    aria-valuenow={Math.round(share)}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                  >
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#1689D8] to-[#52B6F2] transition-all"
+                      style={{ width: `${Math.min(100, Math.max(0, share))}%` }}
+                    />
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+        )}
+      </section>
 
       <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4">
         <h2 className="text-lg font-semibold text-ink-dark">

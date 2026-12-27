@@ -14,6 +14,7 @@ interface PurchaseItem {
   expected_quantity?: number
   created_at?: string
   items?: DraftRow[]
+  items_json?: DraftRow[] | string | null
 }
 
 interface DraftRow {
@@ -22,11 +23,176 @@ interface DraftRow {
   invNo: string
   invDate: string
   productName: string
+  brand?: string | null
+  brand_id?: string | null
   color: string
   imei: string
   qty: number
   cost: string
   sale: string
+}
+
+interface BrandOption {
+  id: string
+  name: string
+}
+
+function purchaseItems(p: PurchaseItem): DraftRow[] {
+  if (Array.isArray(p.items)) return p.items
+  if (Array.isArray(p.items_json)) return p.items_json
+  if (typeof p.items_json === 'string' && p.items_json.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(p.items_json)
+      if (Array.isArray(parsed)) return parsed as DraftRow[]
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
+// Deduped brand names across a purchase's items, for list tables.
+function purchaseBrands(p: PurchaseItem): string {
+  const seen = new Set<string>()
+  const names: string[] = []
+  for (const item of purchaseItems(p)) {
+    const name = (item.brand ?? '').trim()
+    if (!name || seen.has(name.toLowerCase())) continue
+    seen.add(name.toLowerCase())
+    names.push(name)
+  }
+  return names.length > 0 ? names.join(', ') : '—'
+}
+
+// Searchable brand dropdown, same pattern as Stock Purchase
+// (OwnerStockPurchase): typing filters the list; only a picked brand is
+// kept (free text alone is not saved as a brand).
+function BrandSearchSelect({
+  brands,
+  brand,
+  onChange,
+}: {
+  brands: BrandOption[]
+  brand: string
+  onChange: (brand: string, brandId: string) => void
+}) {
+  const [query, setQuery] = useState<string | null>(null)
+  const [open, setOpen] = useState(false)
+  const [highlight, setHighlight] = useState(0)
+  const display = query ?? brand
+  const filtered =
+    query === null || query.trim() === ''
+      ? brands
+      : brands.filter((b) => b.name.toLowerCase().includes(query.trim().toLowerCase()))
+
+  function select(option: BrandOption) {
+    onChange(option.name, option.id)
+    setQuery(null)
+    setOpen(false)
+  }
+
+  function clear() {
+    onChange('', '')
+    setQuery('')
+    setHighlight(0)
+    setOpen(true)
+  }
+
+  return (
+    <div className="relative">
+      <input
+        type="text"
+        role="combobox"
+        aria-expanded={open}
+        aria-label="Brand"
+        value={display}
+        placeholder="Search Brand"
+        autoComplete="off"
+        onFocus={() => setOpen(true)}
+        onBlur={() => {
+          setOpen(false)
+          setQuery(null)
+        }}
+        onChange={(e) => {
+          const value = e.target.value
+          setQuery(value)
+          setOpen(true)
+          setHighlight(0)
+          // Editing the text away from the picked brand clears the pick,
+          // so a stale brand_id is never saved with different text.
+          if (brand && value.trim().toLowerCase() !== brand.trim().toLowerCase()) {
+            onChange('', '')
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            setOpen(true)
+            setHighlight((h) => Math.min(h + 1, Math.max(filtered.length - 1, 0)))
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault()
+            setHighlight((h) => Math.max(h - 1, 0))
+          } else if (e.key === 'Enter' && open && filtered[highlight]) {
+            e.preventDefault()
+            select(filtered[highlight])
+          } else if (e.key === 'Escape' && open) {
+            e.preventDefault()
+            e.stopPropagation()
+            setOpen(false)
+            setQuery(null)
+          } else if (e.key === 'Tab') {
+            setOpen(false)
+            setQuery(null)
+          }
+        }}
+        className="w-full rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 pr-8 text-sm text-ink-dark outline-none focus:border-brand-primary"
+      />
+      {display ? (
+        <button
+          type="button"
+          aria-label="Clear brand"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={clear}
+          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-1.5 py-0.5 text-xs font-bold text-text-muted hover:bg-background-alt hover:text-ink-dark"
+        >
+          ✕
+        </button>
+      ) : null}
+      {open ? (
+        <ul
+          role="listbox"
+          aria-label="Brands"
+          className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-auto rounded-xl border border-white/80 bg-white py-1 shadow-2xl"
+        >
+          {filtered.length === 0 ? (
+            <li className="px-3 py-2 text-sm text-text-muted">
+              {brands.length === 0
+                ? 'No brands yet for this store.'
+                : 'No brands match your search.'}
+            </li>
+          ) : (
+            filtered.map((option, idx) => (
+              <li key={`${option.id}-${option.name}`} role="option" aria-selected={option.name === brand}>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setHighlight(idx)}
+                  onClick={() => select(option)}
+                  className={`block w-full px-3 py-2 text-left text-sm ${
+                    idx === highlight
+                      ? 'bg-brand-primary/15 font-semibold text-brand-deep'
+                      : 'text-ink-dark hover:bg-brand-primary/10'
+                  }`}
+                >
+                  {option.name}
+                </button>
+              </li>
+            ))
+          )}
+        </ul>
+      ) : null}
+    </div>
+  )
 }
 
 // Backend purchase statuses (PurchaseState enum). A confirmed invoice is
@@ -60,6 +226,7 @@ export default function StorePurchases() {
   })
   const [purchases, setPurchases] = useState<PurchaseItem[]>([])
   const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([])
+  const [brands, setBrands] = useState<BrandOption[]>([])
 
   // Purchase form fields
   const [supplierName, setSupplierName] = useState('')
@@ -69,6 +236,9 @@ export default function StorePurchases() {
   const [invNo, setInvNo] = useState('')
   const [invDate, setInvDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [productName, setProductName] = useState('')
+  const [brand, setBrand] = useState('')
+  const [brandId, setBrandId] = useState('')
+  const [editingRowId, setEditingRowId] = useState<string | null>(null)
   const [color, setColor] = useState('')
   const [imei, setImei] = useState('')
   const [costPrice, setCostPrice] = useState('')
@@ -110,42 +280,77 @@ export default function StorePurchases() {
       const targetId = await resolveStoreId(storeSlug)
       if (!targetId) return
       setStoreId(targetId)
-      const [purRes, supRes] = await Promise.all([
+      const [purRes, supRes, brandRes] = await Promise.all([
         api<{ data?: PurchaseItem[] } | PurchaseItem[]>(`/api/v1/purchases?store_id=${targetId}`).catch(() => []),
         api<{ data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>>(`/api/v1/suppliers?store_id=${targetId}`).catch(() => []),
+        // Brands for the current store; same endpoint Stock Purchase uses.
+        api<{ data?: BrandOption[] } | BrandOption[]>(`/api/v1/brands?store_id=${encodeURIComponent(targetId)}`).catch(() => []),
       ])
       setPurchases(Array.isArray(purRes) ? purRes : (purRes.data ?? []))
       const supList = Array.isArray(supRes) ? supRes : (supRes.data ?? [])
       setSuppliers(supList)
+      setBrands(Array.isArray(brandRes) ? brandRes : (brandRes.data ?? []))
     })()
   }, [storeSlug])
+
+  function currentRow(id: string): DraftRow {
+    return {
+      id,
+      supplierName: supplierName.trim(),
+      invNo: invNo.trim(),
+      invDate,
+      productName: productName.trim(),
+      brand: brand.trim() || null,
+      brand_id: brandId || null,
+      color: color.trim(),
+      imei: imei.trim(),
+      qty,
+      cost: costPrice || '0',
+      sale: salePrice || '0',
+    }
+  }
+
+  function clearProductFields() {
+    setProductName('')
+    setBrand('')
+    setBrandId('')
+    setColor('')
+    setImei('')
+    setCostPrice('')
+    setSalePrice('')
+    setQty(1)
+  }
 
   function addRow() {
     if (!supplierName.trim() || !invNo.trim() || !productName.trim()) {
       setToast('Supplier Name, Invoice No, and Product/Model are required.')
       return
     }
-    setDraftRows((prev) => [
-      ...prev,
-      {
-        id: String(Date.now() + Math.random()),
-        supplierName: supplierName.trim(),
-        invNo: invNo.trim(),
-        invDate,
-        productName: productName.trim(),
-        color: color.trim(),
-        imei: imei.trim(),
-        qty,
-        cost: costPrice || '0',
-        sale: salePrice || '0',
-      },
-    ])
-    setProductName('')
-    setColor('')
-    setImei('')
-    setCostPrice('')
-    setSalePrice('')
-    setQty(1)
+    if (editingRowId) {
+      const updated = currentRow(editingRowId)
+      setDraftRows((prev) => prev.map((r) => (r.id === editingRowId ? updated : r)))
+      setEditingRowId(null)
+    } else {
+      setDraftRows((prev) => [...prev, currentRow(String(Date.now() + Math.random()))])
+    }
+    clearProductFields()
+  }
+
+  // Load a draft row back into the form (brand included) for editing;
+  // "+" then updates that row in place.
+  function editRow(row: DraftRow) {
+    setEditingRowId(row.id)
+    setSupplierName(row.supplierName)
+    setInvNo(row.invNo)
+    setInvDate(row.invDate)
+    setProductName(row.productName)
+    setBrand(row.brand ?? '')
+    setBrandId(row.brand_id ?? '')
+    setColor(row.color)
+    setImei(row.imei)
+    setQty(row.qty)
+    setCostPrice(row.cost === '0' ? '' : row.cost)
+    setSalePrice(row.sale === '0' ? '' : row.sale)
   }
 
   async function savePurchase(e: React.FormEvent) {
@@ -156,24 +361,17 @@ export default function StorePurchases() {
       setToast('Supplier Name is required.')
       return
     }
+    // If a draft row is being edited, save its current form values
+    // (brand included) even if "+" was not clicked again.
+    const effectiveDraftRows =
+      editingRowId && productName.trim()
+        ? draftRows.map((r) => (r.id === editingRowId ? currentRow(editingRowId) : r))
+        : draftRows
     const itemsToSave: DraftRow[] =
-      draftRows.length > 0
-        ? draftRows
+      effectiveDraftRows.length > 0
+        ? effectiveDraftRows
         : productName.trim()
-          ? [
-              {
-                id: String(Date.now()),
-                supplierName: finalSupplier,
-                invNo: invNo.trim(),
-                invDate,
-                productName: productName.trim(),
-                color: color.trim(),
-                imei: imei.trim(),
-                qty,
-                cost: costPrice || '0',
-                sale: salePrice || '0',
-              },
-            ]
+          ? [{ ...currentRow(String(Date.now())), supplierName: finalSupplier }]
           : []
     const totalQty = itemsToSave.length > 0 ? itemsToSave.reduce((sum, r) => sum + r.qty, 0) : qty
 
@@ -195,6 +393,8 @@ export default function StorePurchases() {
       }
       setToast(`${storeSlug || 'Store'} add ${totalQty} Product/Products (sent for Super Admin approval).`)
       setDraftRows([])
+      setEditingRowId(null)
+      clearProductFields()
       setInvNo('')
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Could not save purchase.')
@@ -315,6 +515,14 @@ export default function StorePurchases() {
                 onChange={(e) => setInvDate(e.target.value)}
                 className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
               />
+              <BrandSearchSelect
+                brands={brands}
+                brand={brand}
+                onChange={(nextBrand, nextBrandId) => {
+                  setBrand(nextBrand)
+                  setBrandId(nextBrandId)
+                }}
+              />
               <input
                 type="text"
                 value={productName}
@@ -365,7 +573,7 @@ export default function StorePurchases() {
                 <button
                   type="button"
                   onClick={addRow}
-                  title="Add to Purchase List"
+                  title={editingRowId ? 'Update Purchase List row' : 'Add to Purchase List'}
                   className="rounded-xl bg-brand-primary px-4 py-2 text-sm font-bold text-white hover:bg-brand-deep"
                 >
                   +
@@ -381,9 +589,9 @@ export default function StorePurchases() {
               <table className="min-w-full text-left text-sm">
                 <thead className="border-b border-silver-muted/60 text-text-muted">
                   <tr>
-                    <th className="pb-2 pr-3">#SL</th>
                     <th className="pb-2 pr-3">Supplier</th>
                     <th className="pb-2 pr-3">Invoice No</th>
+                    <th className="pb-2 pr-3">Brand</th>
                     <th className="pb-2 pr-3">Product</th>
                     <th className="pb-2 pr-3">Color</th>
                     <th className="pb-2 pr-3">IMEI / SL</th>
@@ -401,11 +609,11 @@ export default function StorePurchases() {
                       </td>
                     </tr>
                   ) : (
-                    pagedDraftRows.map((r, idx) => (
+                    pagedDraftRows.map((r) => (
                       <tr key={r.id}>
-                        <td className="py-2 pr-3">{(safeDraftPage - 1) * PAGE_SIZE + idx + 1}</td>
                         <td className="py-2 pr-3">{r.supplierName}</td>
                         <td className="py-2 pr-3">{r.invNo}</td>
+                        <td className="py-2 pr-3">{r.brand || '—'}</td>
                         <td className="py-2 pr-3 font-medium text-ink-dark">{r.productName}</td>
                         <td className="py-2 pr-3">{r.color || '—'}</td>
                         <td className="py-2 pr-3">{r.imei || '—'}</td>
@@ -415,7 +623,20 @@ export default function StorePurchases() {
                         <td className="py-2 text-right">
                           <button
                             type="button"
-                            onClick={() => setDraftRows((prev) => prev.filter((x) => x.id !== r.id))}
+                            onClick={() => editRow(r)}
+                            className="mr-2 rounded-lg bg-brand-primary/10 px-2.5 py-1 text-xs font-semibold text-brand-deep hover:bg-brand-primary/20"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDraftRows((prev) => prev.filter((x) => x.id !== r.id))
+                              if (editingRowId === r.id) {
+                                setEditingRowId(null)
+                                clearProductFields()
+                              }
+                            }}
                             className="rounded-lg bg-accent-coral/10 px-2.5 py-1 text-xs font-semibold text-accent-coral"
                           >
                             Remove
@@ -444,6 +665,7 @@ export default function StorePurchases() {
             <thead className="border-b border-silver-muted/60 text-text-muted">
               <tr>
                 <th className="pb-2 pr-4">Invoice No</th>
+                <th className="pb-2 pr-4">Brand</th>
                 <th className="pb-2 pr-4">Status</th>
                 {tab !== 'confirm' ? <th className="pb-2 pr-4">Remarks</th> : null}
                 <th className="pb-2 text-right">Action</th>
@@ -452,7 +674,7 @@ export default function StorePurchases() {
             <tbody className="divide-y divide-silver-muted/40">
               {filteredPurchases.length === 0 ? (
                 <tr>
-                  <td colSpan={tab === 'confirm' ? 3 : 4} className="py-6 text-center text-text-muted">
+                  <td colSpan={tab === 'confirm' ? 4 : 5} className="py-6 text-center text-text-muted">
                     {tab === 'confirm' ? 'No confirmed purchases yet.' : 'No pending or rejected purchases.'}
                   </td>
                 </tr>
@@ -460,6 +682,7 @@ export default function StorePurchases() {
               {pagedPurchases.map((p) => (
                   <tr key={p.id}>
                     <td className="py-2.5 pr-4 font-medium text-ink-dark">{p.invoice_no || p.id}</td>
+                    <td className="py-2.5 pr-4">{purchaseBrands(p)}</td>
                     <td className="py-2.5 pr-4 text-brand-deep font-semibold capitalize">
                       {statusLabel(p)}
                     </td>
@@ -526,6 +749,7 @@ export default function StorePurchases() {
                   <tr>
                     <th className="pb-2 pr-3">Supplier</th>
                     <th className="pb-2 pr-3">Invoice No</th>
+                    <th className="pb-2 pr-3">Brand</th>
                     <th className="pb-2 pr-3">Product</th>
                     <th className="pb-2 pr-3">Color</th>
                     <th className="pb-2 pr-3">IMEI / SL</th>
@@ -535,17 +759,18 @@ export default function StorePurchases() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-silver-muted/40">
-                  {(viewPurchase.items ?? []).length === 0 ? (
+                  {purchaseItems(viewPurchase).length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-6 text-center text-text-muted">
+                      <td colSpan={9} className="py-6 text-center text-text-muted">
                         No product items recorded (Expected Qty: {viewPurchase.expected_quantity ?? 0}).
                       </td>
                     </tr>
                   ) : (
-                    (viewPurchase.items ?? []).map((item, idx) => (
+                    purchaseItems(viewPurchase).map((item, idx) => (
                       <tr key={idx}>
                         <td className="py-2 pr-3">{item.supplierName || viewPurchase.supplier_name || '—'}</td>
                         <td className="py-2 pr-3">{item.invNo || viewPurchase.invoice_no || '—'}</td>
+                        <td className="py-2 pr-3">{item.brand || '—'}</td>
                         <td className="py-2 pr-3 font-medium text-ink-dark">{item.productName || '—'}</td>
                         <td className="py-2 pr-3">{item.color || '—'}</td>
                         <td className="py-2 pr-3">{item.imei || '—'}</td>

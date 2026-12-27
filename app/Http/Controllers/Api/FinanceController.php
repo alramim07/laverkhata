@@ -9,6 +9,7 @@ use App\Actions\Finance\CloseCashSession;
 use App\Http\Controllers\Controller;
 use App\Models\CashRegisterSession;
 use App\Models\Expense;
+use App\Models\Manager;
 use App\Models\Owner;
 use App\Models\PaymentAccount;
 use App\Models\Store;
@@ -133,7 +134,16 @@ final class FinanceController extends Controller
             'currency' => ['nullable', 'string', 'size:3'],
         ]);
 
-        $store = $this->resolveOwnedStore($request, $validated['store_id']);
+        // Owner (super admin): any of their stores, as before. Manager:
+        // store_id is forced to their own store, so a manager can never
+        // create a payment option for another store; owner_id below
+        // always comes from that store, never from the request.
+        $user = $request->user();
+        $storeId = $user instanceof Manager ? (string) $user->store_id : $validated['store_id'];
+        $store = $this->resolveStore($request, $storeId);
+        if ($user instanceof Manager && (string) $store->owner_id !== (string) $user->owner_id) {
+            abort(403);
+        }
         TenantContext::set($store);
 
         $account = PaymentAccount::query()->create([

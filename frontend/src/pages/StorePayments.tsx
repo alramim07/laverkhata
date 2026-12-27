@@ -166,11 +166,6 @@ export default function StorePayments() {
         ))}
       </datalist>
 
-      {isManager ? (
-        <div className="rounded-xl border border-brand-primary/30 bg-brand-primary/10 px-4 py-3 text-sm text-brand-deep">
-          Only Super Admin can change payment options.
-        </div>
-      ) : (
       <form
         onSubmit={(e) => void handleAdd(e)}
         className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] grid gap-4 sm:grid-cols-4"
@@ -207,7 +202,6 @@ export default function StorePayments() {
           {saving ? 'Adding…' : '+ Add Option'}
         </button>
       </form>
-      )}
 
       <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] overflow-x-auto">
         <table className="min-w-full text-left text-sm">
@@ -223,7 +217,7 @@ export default function StorePayments() {
             {items.length === 0 ? (
               <tr>
                 <td colSpan={isManager ? 3 : 4} className="py-6 text-center text-text-muted">
-                  {isManager ? 'No payment options yet. Cash is already the invoice default.' : 'No payment options yet. Add your first one above — Cash is already the invoice default.'}
+                  No payment options yet. Add your first one above — Cash is already the invoice default.
                 </td>
               </tr>
             ) : (

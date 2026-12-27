@@ -59,6 +59,10 @@ final class PurchaseController extends Controller
             'expected_quantity' => ['nullable', 'integer', 'min:0'],
             'invoice_no' => ['nullable', 'string', 'max:255'],
             'items' => ['nullable', 'array'],
+            // Same brand rules as OwnerPurchaseController::itemRules(), so a
+            // store purchase line can carry the brand the owner distributed.
+            'items.*.brand' => ['nullable', 'string', 'max:255'],
+            'items.*.brand_id' => ['nullable', 'string', 'max:255'],
         ]);
 
         [$owner, $store] = $this->resolveOwnedStore($request, $validated['store_id']);
@@ -68,10 +72,15 @@ final class PurchaseController extends Controller
         if (! empty($validated['invoice_no'])) {
             $purchase->invoice_no = $validated['invoice_no'];
         }
-        if (! empty($validated['items'])) {
-            $purchase->items_json = $validated['items'];
+        // Persist the raw items, not $validated['items']: once items.*
+        // rules exist, validated() keeps only the ruled sub-keys (brand /
+        // brand_id) and would strip productName, qty, cost, etc. The array
+        // shape and the brand fields were validated above.
+        $items = $request->input('items');
+        if (! empty($items)) {
+            $purchase->items_json = $items;
         }
-        if (! empty($validated['invoice_no']) || ! empty($validated['items'])) {
+        if (! empty($validated['invoice_no']) || ! empty($items)) {
             $purchase->save();
         }
 

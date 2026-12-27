@@ -191,8 +191,11 @@ Route::prefix('v1')->group(function (): void {
 
         Route::get('payment-accounts', [FinanceController::class, 'indexPaymentAccounts'])
             ->middleware('must.change.credentials');
+        // Payment options: owner (super admin) adds to any of their stores,
+        // a manager adds only to their own store (forced in the controller);
+        // only the owner may edit or remove one.
         Route::post('payment-accounts', [FinanceController::class, 'storePaymentAccount'])
-            ->middleware(['owner.only', 'must.change.credentials']);
+            ->middleware('must.change.credentials');
         Route::put('payment-accounts/{id}', [FinanceController::class, 'updatePaymentAccount'])
             ->middleware(['owner.only', 'must.change.credentials']);
         Route::delete('payment-accounts/{id}', [FinanceController::class, 'destroyPaymentAccount'])

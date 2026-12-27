@@ -487,7 +487,8 @@ export default function StoreInvoices() {
         </div>
       ) : null}
 
-      <div className="flex gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex gap-2">
         <button
           type="button"
           onClick={() => setTab('create')}
@@ -513,6 +514,16 @@ export default function StoreInvoices() {
         >
           Invoice List
         </button>
+        </div>
+        {tab === 'create' ? (
+          <button
+            type="button"
+            onClick={() => printInvoicePaper('live-invoice-paper')}
+            className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-4 py-2 text-sm font-bold text-white shadow-brand"
+          >
+            🖨 Print Invoice
+          </button>
+        ) : null}
       </div>
 
       {tab === 'create' ? (
@@ -783,16 +794,6 @@ export default function StoreInvoices() {
           </div>
         </form>
         <div className="xl:sticky xl:top-24">
-          <div className="mb-2 flex items-center justify-between">
-            <p className="text-xs font-bold uppercase tracking-wider text-brand-primary">Live Preview</p>
-            <button
-              type="button"
-              onClick={() => printInvoicePaper('live-invoice-paper')}
-              className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-4 py-2 text-sm font-bold text-white shadow-brand"
-            >
-              🖨 Print Invoice
-            </button>
-          </div>
           <div id="live-invoice-paper">
             <InvoicePaper data={livePreviewData} />
           </div>

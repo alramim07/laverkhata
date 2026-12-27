@@ -655,7 +655,7 @@ final class InvoiceController extends Controller
             ->whereNotIn('status', ['returned', 'void', 'voided', 'cancelled'])
             ->when($rangeStart !== null, fn ($q) => $q->whereBetween('created_at', [$rangeStart, $rangeEnd]))
             ->withSum('payments', 'amount')
-            ->with('items')
+            ->with(['items', 'payments'])
             ->orderBy('created_at')
             ->get();
 
@@ -746,6 +746,50 @@ final class InvoiceController extends Controller
             ->sortBy([['bucket', 'asc'], ['store_name', 'asc']])
             ->map($formatRow)->values();
 
+        // Payment method breakdown, aggregated from the exact same invoice
+        // set as the rows above, so period, store filter and the
+        // returned/void/cancelled exclusion always match the report.
+        // Method names are free strings (Cash, Bank, Bkash, ...), grouped
+        // case-insensitively so "Cash" and "cash" count as one method.
+        $paymentGroups = [];
+        foreach ($invoices as $invoice) {
+            foreach ($invoice->payments as $payment) {
+                $method = trim((string) $payment->method);
+                if ($method === '') {
+                    $method = 'Unknown';
+                }
+                $key = mb_strtolower($method);
+                $paymentGroups[$key] ??= [
+                    'method' => $method,
+                    'amount' => 0.0,
+                    'transactions' => 0,
+                    'invoice_ids' => [],
+                ];
+                $paymentGroups[$key]['amount'] += (float) $payment->amount;
+                $paymentGroups[$key]['transactions']++;
+                $paymentGroups[$key]['invoice_ids'][(string) $invoice->id] = true;
+            }
+        }
+        $paymentTotal = array_sum(array_column($paymentGroups, 'amount'));
+        // Distinct invoices across all methods (a split-payment invoice
+        // counts once here, but once per method in the rows above).
+        $paymentInvoiceIds = [];
+        foreach ($paymentGroups as $group) {
+            $paymentInvoiceIds += $group['invoice_ids'];
+        }
+        $paymentBreakdown = collect($paymentGroups)->values()
+            ->sortBy([['amount', 'desc'], ['method', 'asc']])
+            ->map(fn (array $group): array => [
+                'method' => $group['method'],
+                'amount' => $money($group['amount']),
+                'share_percent' => $paymentTotal > 0
+                    ? round($group['amount'] / $paymentTotal * 100, 2)
+                    : 0.0,
+                'transactions' => $group['transactions'],
+                'invoices' => count($group['invoice_ids']),
+            ])
+            ->values();
+
         return response()->json(['data' => [
             'period' => $period,
             'date' => $anchor->format('Y-m-d'),
@@ -760,6 +804,9 @@ final class InvoiceController extends Controller
                 'total_discount' => $money($summary['total_discount']),
             ],
             'rows' => $sortedRows,
+            'payment_breakdown' => $paymentBreakdown,
+            'payment_breakdown_total' => $money($paymentTotal),
+            'payment_breakdown_invoices' => count($paymentInvoiceIds), 
         ]]);
     }
 
