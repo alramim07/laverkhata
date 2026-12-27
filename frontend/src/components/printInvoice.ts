@@ -12,6 +12,7 @@ export function printInvoicePaper(elementId: string) {
     ? host
     : host.querySelector<HTMLElement>('.invoice-paper') ?? host
 
+  // Size features make browsers open a new window, not a tab.
   const printWindow = window.open('', '_blank', 'width=900,height=1100')
   if (!printWindow) {
     // Popup blocked: fall back to the in-place print stylesheet.

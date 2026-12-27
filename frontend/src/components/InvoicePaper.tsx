@@ -85,7 +85,7 @@ export default function InvoicePaper({ data }: { data: InvoicePaperData }) {
             <p className="mb-1 font-bold">Customer Information:</p>
             <div className="border-2 border-black px-3 py-2 leading-relaxed">
               <p className="flex gap-1">
-                <span className="w-24 shrink-0 font-bold">Customer Name</span>
+                <span className="w-24 shrink-0 font-bold">Name</span>
                 <span className="min-w-0 break-words">:{data.customerName || ''}</span>
               </p>
               <p className="flex gap-1">
