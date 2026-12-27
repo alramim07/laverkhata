@@ -22,11 +22,15 @@ class Product extends TenantModel
         'category_id',
         'brand_id',
         'name',
+        'supplier_name',
         'purchase_price',
         'sale_price',
         'serialization_policy',
         'low_stock_threshold',
         'warranty_months',
+        'deletion_remarks',
+        'deleted_by_name',
+        'deleted_by_role',
     ];
 
     protected function casts(): array
@@ -59,6 +63,11 @@ class Product extends TenantModel
     public function variants(): HasMany
     {
         return $this->hasMany(ProductVariant::class);
+    }
+
+    public function serializedUnits(): HasMany
+    {
+        return $this->hasMany(SerializedUnit::class);
     }
 
     public function barcodes(): HasMany

@@ -1,9 +1,16 @@
 export type OwnerSummary = {
+  period?: 'daily' | 'monthly'
+  period_start?: string
+  period_end?: string
   stores: number
   stock_items: number
   brands: number
+  sales?: string
+  expenses?: string
+  deleted_products?: number
   today_sales: string
   today_expenses: string
+  today_deleted_products?: number
   store_limit: number
   store_count: number
   store_list: Array<{
@@ -12,6 +19,12 @@ export type OwnerSummary = {
     slug: string
     status: string
     manager_count: number
+    managers?: Array<{
+      id: string
+      name: string
+      username?: string | null
+      email: string
+    }>
   }>
 }
 

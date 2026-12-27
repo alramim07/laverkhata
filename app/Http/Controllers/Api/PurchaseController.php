@@ -11,10 +11,12 @@ use App\Actions\Purchase\RecordReceiving;
 use App\Actions\Purchase\RejectPurchase;
 use App\Actions\Purchase\SubmitPurchase;
 use App\Http\Controllers\Controller;
+use App\Models\Notification;
 use App\Models\Owner;
 use App\Models\Purchase;
 use App\Models\Store;
 use App\Tenancy\TenantContext;
+use App\Tenancy\TenantScope;
 use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -76,8 +78,9 @@ final class PurchaseController extends Controller
         return response()->json(['data' => $this->payload($purchase)], 201);
     }
 
-    public function submit(Request $request, Purchase $purchase): JsonResponse
+    public function submit(Request $request, string $purchaseId): JsonResponse
     {
+        $purchase = $this->findPurchase($purchaseId);
         $store = $this->resolveStoreForPurchase($request, $purchase);
         TenantContext::set($store);
         $this->assertActorCanManage($request);
@@ -87,29 +90,51 @@ final class PurchaseController extends Controller
         return response()->json(['data' => $this->payload($updated)]);
     }
 
-    public function approve(Request $request, Purchase $purchase): JsonResponse
+    public function approve(Request $request, string $purchaseId): JsonResponse
     {
+        $purchase = $this->findPurchase($purchaseId);
         [$owner, $store] = $this->resolveOwnedStoreForPurchase($request, $purchase);
         TenantContext::set($store);
 
         $updated = $this->runTransition(fn () => $this->approvePurchase->handle($owner, $purchase));
 
-        return response()->json(['data' => $this->payload($updated)]);
+        // Notify the store manager(s) that the purchase was approved.
+        Notification::query()->create([
+            'owner_id' => $owner->id,
+            'store_id' => $store->id,
+            'type' => 'purchase_approved',
+            'message' => 'Purchase '.($updated->invoice_no ?: $updated->id)." approved by Super Admin for {$store->name}. Products added to stock.",
+            'meta_json' => ['audience' => 'manager', 'purchase_id' => $updated->id, 'invoice_no' => $updated->invoice_no],
+        ]);
+
+        return response()->json(['data' => $this->payload($updated)]); 
     }
 
-    public function reject(Request $request, Purchase $purchase): JsonResponse
+    public function reject(Request $request, string $purchaseId): JsonResponse
     {
+        $purchase = $this->findPurchase($purchaseId);
         [$owner, $store] = $this->resolveOwnedStoreForPurchase($request, $purchase);
         TenantContext::set($store);
-        $validated = $request->validate(['reason' => ['required', 'string', 'max:2000']]);
+        $validated = $request->validate(['reason' => ['nullable', 'string', 'max:2000']]);
+        $reason = trim((string) ($validated['reason'] ?? '')) !== '' ? trim((string) $validated['reason']) : 'Rejected by Super Admin';
 
-        $updated = $this->runTransition(fn () => $this->rejectPurchase->handle($owner, $purchase, $validated['reason']));
+        $updated = $this->runTransition(fn () => $this->rejectPurchase->handle($owner, $purchase, $reason));
 
-        return response()->json(['data' => $this->payload($updated)]);
+        // Notify the store manager(s) that the purchase was rejected.
+        Notification::query()->create([
+            'owner_id' => $owner->id,
+            'store_id' => $store->id,
+            'type' => 'purchase_rejected',
+            'message' => 'Purchase '.($updated->invoice_no ?: $updated->id)." rejected by Super Admin for {$store->name}. Remarks: {$reason}",
+            'meta_json' => ['audience' => 'manager', 'purchase_id' => $updated->id, 'invoice_no' => $updated->invoice_no, 'reason' => $reason],
+        ]);
+
+        return response()->json(['data' => $this->payload($updated)]); 
     }
 
-    public function receive(Request $request, Purchase $purchase): JsonResponse
+    public function receive(Request $request, string $purchaseId): JsonResponse
     {
+        $purchase = $this->findPurchase($purchaseId);
         $store = $this->resolveStoreForPurchase($request, $purchase);
         TenantContext::set($store);
         $this->assertActorCanManage($request);
@@ -120,14 +145,28 @@ final class PurchaseController extends Controller
         return response()->json(['data' => $this->payload($updated)]);
     }
 
-    public function finalize(Request $request, Purchase $purchase): JsonResponse
+    public function finalize(Request $request, string $purchaseId): JsonResponse
     {
+        $purchase = $this->findPurchase($purchaseId);
         [$owner, $store] = $this->resolveOwnedStoreForPurchase($request, $purchase);
         TenantContext::set($store);
 
         $updated = $this->runTransition(fn () => $this->finalizeReceipt->handle($owner, $purchase));
 
         return response()->json(['data' => $this->payload($updated)]);
+    }
+
+    /**
+     * Route-model binding runs before TenantContext is set, and TenantScope
+     * fails closed without it, so implicit binding always 404s. Load the
+     * purchase without the tenant scope here; the resolve*StoreForPurchase
+     * checks below still enforce ownership before anything is changed.
+     */
+    private function findPurchase(string $purchaseId): Purchase
+    {
+        return Purchase::query()
+            ->withoutGlobalScope(TenantScope::class)
+            ->findOrFail($purchaseId);
     }
 
     private function runTransition(callable $callback): Purchase

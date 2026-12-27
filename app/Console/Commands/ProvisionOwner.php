@@ -10,7 +10,7 @@ use InvalidArgumentException;
 
 final class ProvisionOwner extends Command
 {
-    protected $signature = 'owner:provision {email} {subdomain} {--limit=1}';
+    protected $signature = 'owner:provision {email} {subdomain} {--limit=2}';
 
     protected $description = 'Provision a new owner account with a temporary password';
 

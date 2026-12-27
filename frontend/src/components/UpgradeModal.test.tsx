@@ -9,7 +9,7 @@ describe('UpgradeModal', () => {
     const onClose = vi.fn()
     render(<UpgradeModal contactNumber="+8801712345678" onClose={onClose} />)
 
-    expect(screen.getByText('upgrade your plan for get extra store')).toBeTruthy()
+    expect(screen.getByText('Upgrade your plan to get an extra store')).toBeTruthy()
     expect(screen.getByText('+8801712345678')).toBeTruthy()
 
     const closeButton = screen.getByRole('button', { name: 'Close' })

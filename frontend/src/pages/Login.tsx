@@ -13,8 +13,8 @@ export default function Login() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
-  // If already authenticated, redirect
-  if (getToken()) {
+  // If already authenticated as owner, redirect (a manager token must not bounce here)
+  if (getToken() && localStorage.getItem('laverkhata.role') !== 'manager') {
     navigate(from, { replace: true })
     return null
   }
@@ -30,6 +30,10 @@ export default function Login() {
         body: JSON.stringify({ email, password }),
       })
       setToken(res.token)
+      // Clear any stale manager session state from this browser.
+      localStorage.removeItem('laverkhata.role')
+      localStorage.removeItem('laverkhata.manager_store_id')
+      localStorage.removeItem('laverkhata.manager_store_slug')
       if (res.must_change) {
         navigate('/credentials', { replace: true })
       } else {
@@ -142,7 +146,7 @@ export default function Login() {
         </div>
 
         <p className="mt-6 text-center text-xs text-text-muted">
-          Welcome at Laverkhata
+          Welcome to Laverkhata
         </p>
       </div>
     </div>

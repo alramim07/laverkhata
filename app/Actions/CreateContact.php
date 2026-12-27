@@ -48,17 +48,22 @@ final class CreateContact
     /**
      * @param array<string, mixed> $data
      */
-    public function supplier(Owner $owner, Store $store, array $data): Supplier
+    public function supplier(Owner $owner, ?Store $store, array $data): Supplier
     {
-        $this->assertStoreOwnership($owner, $store);
+        if ($store !== null) {
+            $this->assertStoreOwnership($owner, $store);
+        }
 
-        $supplier = Supplier::query()->create([
+        // Suppliers are owner-wide shared; store_id only records where the
+        // supplier was added from (null when added by the super admin).
+        $supplier = Supplier::query()->withoutGlobalScopes()->create([
             'owner_id' => $owner->id,
-            'store_id' => $store->id,
+            'store_id' => $store?->id,
             'name' => trim((string) $data['name']),
             'mobile' => $this->nullableString($data['mobile'] ?? null),
             'alternate_mobile' => $this->nullableString($data['alternate_mobile'] ?? null),
             'company_name' => $this->nullableString($data['company_name'] ?? null),
+            'address' => $this->nullableString($data['address'] ?? null),
             'opening_due' => (string) ($data['opening_due'] ?? '0'),
             'notes' => $this->nullableString($data['notes'] ?? null),
             'status' => 'active',
@@ -67,7 +72,7 @@ final class CreateContact
         $this->auditLogger->record('supplier.created', 'supplier', $supplier->id, null, [
             'name' => $supplier->name,
             'mobile' => $supplier->mobile,
-            'store_id' => $store->id,
+            'store_id' => $store?->id,
         ]);
 
         return $supplier;

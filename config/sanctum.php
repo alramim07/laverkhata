@@ -50,7 +50,8 @@ return [
     |
     */
 
-    'expiration' => null,
+    // 12-hour session limit for both owner and manager tokens.
+    'expiration' => 720,
 
     /*
     |--------------------------------------------------------------------------

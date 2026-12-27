@@ -69,7 +69,7 @@ final class AuthenticateOwner implements Authenticator
         $this->auditLogger->record('auth.login_succeeded', 'owner', $owner->id, null, ['ip' => Request::ip()]);
 
         return [
-            'token' => $owner->createToken('pos')->plainTextToken,
+            'token' => $owner->createToken('pos', ['*'], now()->addHours(12))->plainTextToken,
             'must_change' => $owner->must_change_password,
         ];
     }

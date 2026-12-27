@@ -126,6 +126,7 @@ final class CreateInvoice
                     'units' => $units,
                     'unit_cost' => $unitCost,
                     'gross' => $quote['gross'],
+                    'warranty_months' => $line['warranty_months'] ?? null,
                 ];
             }
 
@@ -142,9 +143,15 @@ final class CreateInvoice
             foreach ($payments as $payment) {
                 $paid = Money::add($paid, (string) ($payment['amount'] ?? '0'), 2);
             }
-            if (Money::cmp($paid, $total) < 0) {
-                throw new InvalidArgumentException('Payments do not cover the invoice total.');
+            // Due/baki allowed: payments may be less than the total (even zero).
+            // Overpayment is still rejected.
+            if (Money::cmp($paid, $total) > 0) {
+                throw new InvalidArgumentException('Payments exceed the invoice total.');
             }
+            $due = Money::round(Money::sub($total, $paid, 8), 2);
+            $status = Money::cmp($paid, '0') <= 0 && Money::cmp($total, '0') > 0
+                ? 'due'
+                : (Money::cmp($paid, $total) < 0 ? 'partially_paid' : 'completed');
 
             $invoice = SaleInvoice::query()->create([
                 'owner_id' => $owner->id,
@@ -154,7 +161,7 @@ final class CreateInvoice
                 'net_amount' => $net,
                 'vat_amount' => $vatAmount,
                 'total_amount' => $total,
-                'status' => 'completed',
+                'status' => $status,
             ]);
 
             foreach ($prepared as $line) {
@@ -169,6 +176,11 @@ final class CreateInvoice
 
                 $hasSerializedUnits = count($line['units']) > 0;
                 $firstUnit = $hasSerializedUnits ? $line['units'][0] : null;
+                // Invoice warranty time overrides the product default when given
+                // (per-line first, then invoice-level); 0 means no warranty.
+                $warrantyMonths = $line['warranty_months'] ?? $options['warranty_months'] ?? $product->warranty_months;
+                $warrantyMonths = $warrantyMonths === null ? 0 : max(0, (int) $warrantyMonths); $warrantyStart = $warrantyMonths > 0 ? now()->toDateString() : null;
+                $warrantyEnd = $warrantyMonths > 0 ? now()->addMonths($warrantyMonths)->toDateString() : null;
 
                 $saleItem = SaleItem::query()->create([
                     'owner_id' => $owner->id,
@@ -180,10 +192,8 @@ final class CreateInvoice
                     'unit_price' => Money::round((string) $product->sale_price, 4),
                     'net_amount' => $lineNet,
                     'vat_amount' => $lineVat,
-                    'warranty_start_date' => $hasSerializedUnits ? now()->toDateString() : null,
-                    'warranty_end_date' => $hasSerializedUnits && $product->warranty_months
-                        ? now()->addMonths($product->warranty_months)->toDateString()
-                        : null,
+                    'warranty_start_date' => $warrantyStart,
+                    'warranty_end_date' => $warrantyEnd,
                 ]);
 
                 foreach ($line['units'] as $unit) {
@@ -192,9 +202,9 @@ final class CreateInvoice
                     $unit->sold_at = now();
                     $unit->save();
 
-                    if ($product->warranty_months > 0) {
-                        $start = now()->toDateString();
-                        $end = now()->addMonths($product->warranty_months)->toDateString();
+                    if ($warrantyMonths > 0) {
+                        $start = $warrantyStart;
+                        $end = $warrantyEnd;
 
                         Warranty::query()->create([
                             'owner_id' => $owner->id,
@@ -203,7 +213,7 @@ final class CreateInvoice
                             'serialized_unit_id' => $unit->id,
                             'start_date' => $start,
                             'end_date' => $end,
-                            'months' => $product->warranty_months,
+                            'months' => $warrantyMonths,
                             'status' => 'available',
                         ]);
                     }
@@ -220,6 +230,9 @@ final class CreateInvoice
             }
 
             foreach ($payments as $payment) {
+                if (Money::cmp((string) ($payment['amount'] ?? '0'), '0') <= 0) {
+                    continue; // due sale: no zero-amount payment rows
+                }
                 SalesPayment::query()->create([
                     'owner_id' => $owner->id,
                     'store_id' => $store->id,
@@ -235,6 +248,9 @@ final class CreateInvoice
                 'net_amount' => $net,
                 'vat_amount' => $vatAmount,
                 'total_amount' => $total,
+                'paid_amount' => $paid,
+                'due_amount' => $due,
+                'status' => $status,
             ]);
 
             // Alert owner if any line was below cost and requires owner approval

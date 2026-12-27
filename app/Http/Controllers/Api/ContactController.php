@@ -7,10 +7,12 @@ namespace App\Http\Controllers\Api;
 use App\Actions\CreateContact;
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
+use App\Models\Manager;
 use App\Models\Owner;
 use App\Models\Store;
 use App\Models\Supplier;
 use App\Tenancy\TenantContext;
+use App\Tenancy\TenantScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -26,20 +28,43 @@ final class ContactController extends Controller
         $store = $this->resolveOwnedStore($request);
         TenantContext::set($store);
 
-        $query = Customer::query()->orderBy('name');
+        $query = Customer::query()
+            ->withCount('invoices')
+            ->withSum('invoices', 'total_amount')
+            ->with(['invoices' => static function ($q): void {
+                $q->latest()->with(['items.product', 'payments']);
+            }])
+            ->orderBy('name');
         $mobile = trim((string) $request->query('mobile', ''));
         if ($mobile !== '') {
             $query->where('mobile', $mobile);
         }
 
-        $customers = $query->get()->map(static fn (Customer $customer): array => [
-            'id' => $customer->id,
-            'store_id' => $customer->store_id,
-            'name' => $customer->name,
-            'mobile' => $customer->mobile,
-            'alternate_mobile' => $customer->alternate_mobile,
-            'status' => $customer->status,
-        ])->values();
+        $customers = $query->get()->map(static function (Customer $customer): array {
+            $latestInvoice = $customer->invoices->first();
+            $quantity = (int) $customer->invoices->sum(
+                static fn ($invoice): int => (int) $invoice->items->sum('quantity'),
+            );
+            $paidAmount = (float) $customer->invoices->sum(
+                static fn ($invoice): float => (float) $invoice->payments->sum('amount'),
+            );
+            $dueAmount = max(0, (float) ($customer->invoices_sum_total_amount ?? 0) - $paidAmount);
+
+            return [
+                'id' => $customer->id,
+                'store_id' => $customer->store_id,
+                'name' => $customer->name,
+                'mobile' => $customer->mobile,
+                'alternate_mobile' => $customer->alternate_mobile,
+                'address' => $customer->address,
+                'status' => $customer->status,
+                'product_name' => $latestInvoice?->items->first()?->product?->name,
+                'quantity' => $quantity,
+                'total_amount' => number_format((float) ($customer->invoices_sum_total_amount ?? 0), 2, '.', ''),
+                'due_amount' => number_format($dueAmount, 2, '.', ''),
+                'purchases_count' => (int) $customer->invoices_count,
+            ];
+        })->values();
 
         return response()->json(['data' => $customers]);
     }
@@ -95,21 +120,21 @@ final class ContactController extends Controller
     public function suppliers(Request $request): JsonResponse
     {
         $this->authorize('viewAny', Supplier::class);
-        $store = $this->resolveOwnedStore($request);
-        TenantContext::set($store);
 
+        $user = $request->user();
+        $ownerId = $user instanceof Owner
+            ? $user->id
+            : ($user instanceof Manager ? $user->owner_id : abort(403));
+
+        // Suppliers are shared owner-wide across all stores: no store filter,
+        // and any store_id query param is ignored.
         $suppliers = Supplier::query()
+            ->withoutGlobalScope(TenantScope::class)
+            ->where('owner_id', $ownerId)
             ->orderBy('name')
             ->get()
-            ->map(static fn (Supplier $supplier): array => [
-                'id' => $supplier->id,
-                'store_id' => $supplier->store_id,
-                'name' => $supplier->name,
-                'mobile' => $supplier->mobile,
-                'company_name' => $supplier->company_name,
-                'opening_due' => $supplier->opening_due,
-                'status' => $supplier->status,
-            ])->values();
+            ->map(fn (Supplier $supplier): array => $this->supplierPayload($supplier))
+            ->values();
 
         return response()->json(['data' => $suppliers]);
     }
@@ -118,29 +143,87 @@ final class ContactController extends Controller
     {
         $this->authorize('create', Supplier::class);
         $validated = $request->validate([
-            'store_id' => ['required', 'string'],
+            'store_id' => ['nullable', 'string'],
             'name' => ['required', 'string', 'max:255'],
             'mobile' => ['nullable', 'string', 'max:50'],
             'alternate_mobile' => ['nullable', 'string', 'max:50'],
             'company_name' => ['nullable', 'string', 'max:255'],
+            'address' => ['nullable', 'string'],
             'opening_due' => ['nullable', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string'],
         ]);
 
-        $store = $this->resolveOwnedStore($request, $validated['store_id']);
-        TenantContext::set($store);
+        $user = $request->user();
+        $store = null;
+        if (! empty($validated['store_id'])) {
+            $store = $this->resolveOwnedStore($request, $validated['store_id']);
+            TenantContext::set($store);
+        } elseif ($user instanceof Manager) {
+            $store = Store::query()->find($user->store_id);
+            if ($store === null) {
+                abort(403);
+            }
+            TenantContext::set($store);
+        } elseif (! $user instanceof Owner) {
+            abort(403);
+        }
+        // Owner with no store_id: super admin creating an owner-wide supplier
+        // with no store context ($store stays null).
 
-        /** @var Owner $owner */
-        $owner = $this->resolveOwner($request);
+        $owner = $user instanceof Owner
+            ? $user
+            : Owner::query()->findOrFail($store->owner_id);
         $supplier = $this->contacts->supplier($owner, $store, $validated);
 
+        $payload = $this->supplierPayload($supplier);
+        unset($payload['notes'], $payload['created_at']);
+
+        return response()->json(['data' => $payload], 201);
+    }
+
+    public function destroySupplier(Request $request, string $id): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user instanceof Owner) {
+            abort(403);
+        }
+
+        $supplier = Supplier::query()
+            ->withoutGlobalScope(TenantScope::class)
+            ->where('owner_id', $user->id)
+            ->whereKey($id)
+            ->first();
+        if ($supplier === null) {
+            abort(404);
+        }
+
+        $this->authorize('delete', $supplier);
+        $supplier->delete();
+
         return response()->json(['data' => [
+            'id' => $supplier->id,
+            'deleted' => true,
+        ]]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function supplierPayload(Supplier $supplier): array
+    {
+        return [
             'id' => $supplier->id,
             'store_id' => $supplier->store_id,
             'name' => $supplier->name,
             'mobile' => $supplier->mobile,
+            'alternate_mobile' => $supplier->alternate_mobile,
+            'company_name' => $supplier->company_name,
+            'address' => $supplier->address,
             'opening_due' => $supplier->opening_due,
-        ]], 201);
+            'notes' => $supplier->notes,
+            'status' => $supplier->status,
+            'created_at' => $supplier->created_at,
+        ];
     }
 
     private function resolveOwner(Request $request): Owner

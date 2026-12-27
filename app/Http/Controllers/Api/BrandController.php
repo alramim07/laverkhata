@@ -39,8 +39,10 @@ final class BrandController extends Controller
                 'name' => $brand->name,
                 'status' => $brand->status,
                 'products_count' => (int) $brand->products_count,
+                'total_products' => (int) $brand->products_count,
                 'total_quantity' => 0,
                 'categories_count' => (int) $brand->categories_count,
+                'category_count' => (int) $brand->categories_count,
             ])
             ->values();
 

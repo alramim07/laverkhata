@@ -6,6 +6,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Customer extends TenantModel
@@ -31,5 +32,10 @@ class Customer extends TenantModel
         return [
             'date_of_birth' => 'date',
         ];
+    }
+
+    public function invoices(): HasMany
+    {
+        return $this->hasMany(SaleInvoice::class);
     }
 }

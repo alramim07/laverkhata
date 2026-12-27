@@ -19,9 +19,12 @@ use App\Http\Controllers\Api\FinanceController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\StoreDashboardController;
 use App\Http\Controllers\Api\SettingController;
+use App\Http\Controllers\Api\SmsSettingController;
+use App\Http\Controllers\Api\BrandingController;
 use App\Http\Controllers\Api\AuditController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\UploadController;
+use App\Http\Controllers\Api\OwnerPurchaseController;
 use App\Http\Controllers\Api\PurchaseController;
 use App\Http\Controllers\Api\StockAdjustmentController;
 use App\Http\Controllers\Api\StockHistoryController;
@@ -31,11 +34,17 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {
     Route::post('auth/login', [AuthController::class, 'login']);
+    // Public invoice link from SMS: domain/{invoice_number} (legacy token also works, no auth).
+    Route::get('public-invoice/{token}', [InvoiceController::class, 'publicShow']);
     Route::post('auth/manager-login', [AuthController::class, 'managerLogin']);
 
     Route::middleware('auth:sanctum')->group(function (): void {
         Route::post('auth/credentials', [AuthController::class, 'credentials'])->middleware('owner.only');
         Route::post('auth/logout', [AuthController::class, 'logout'])->middleware('owner.only');
+        // Manager self-service: exempt from must.change.credentials so a new
+        // manager can rotate the temporary password; controller enforces Manager.
+        Route::post('auth/manager-credentials', [AuthController::class, 'managerCredentials']);
+        Route::post('auth/manager-logout', [AuthController::class, 'managerLogout']);
 
         Route::middleware(['owner.only', 'must.change.credentials'])->get('me', [AuthController::class, 'me']);
         Route::get('owner/summary', [OwnerDashboardController::class, 'summary'])
@@ -72,6 +81,10 @@ Route::prefix('v1')->group(function (): void {
         Route::post('products', [ProductController::class, 'store'])
             ->middleware(['owner.only', 'must.change.credentials']);
         Route::delete('products/{product}', [ProductController::class, 'destroy'])
+            ->middleware('must.change.credentials');
+        Route::get('deleted-products', [ProductController::class, 'deletedIndex'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::post('products/{product}/restore', [ProductController::class, 'restore'])
             ->middleware(['owner.only', 'must.change.credentials']);
         Route::get('products/resolve-barcode', [ProductController::class, 'resolveBarcode'])
             ->middleware(['must.change.credentials', 'rate.limit:barcode_lookup']);
@@ -84,9 +97,13 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('must.change.credentials');
         Route::post('customers', [ContactController::class, 'storeCustomer'])
             ->middleware(['owner.only', 'must.change.credentials']);
+        // Suppliers are owner-wide shared: owner (super admin) and store
+        // managers both list/add; only the owner may remove one.
         Route::get('suppliers', [ContactController::class, 'suppliers'])
-            ->middleware(['owner.only', 'must.change.credentials']);
+            ->middleware('must.change.credentials');
         Route::post('suppliers', [ContactController::class, 'storeSupplier'])
+            ->middleware('must.change.credentials');
+        Route::delete('suppliers/{id}', [ContactController::class, 'destroySupplier'])
             ->middleware(['owner.only', 'must.change.credentials']);
 
         Route::get('compatibilities', [CompatibilityController::class, 'index'])
@@ -98,15 +115,28 @@ Route::prefix('v1')->group(function (): void {
             ->middleware(['owner.only', 'must.change.credentials']);
         Route::post('purchases', [PurchaseController::class, 'store'])
             ->middleware(['owner.only', 'must.change.credentials']);
-        Route::post('purchases/{purchase}/submit', [PurchaseController::class, 'submit'])
+        Route::post('purchases/{purchaseId}/submit', [PurchaseController::class, 'submit'])
             ->middleware('must.change.credentials');
-        Route::post('purchases/{purchase}/approve', [PurchaseController::class, 'approve'])
+        Route::post('purchases/{purchaseId}/approve', [PurchaseController::class, 'approve'])
             ->middleware(['owner.only', 'must.change.credentials']);
-        Route::post('purchases/{purchase}/reject', [PurchaseController::class, 'reject'])
+        Route::post('purchases/{purchaseId}/reject', [PurchaseController::class, 'reject'])
             ->middleware(['owner.only', 'must.change.credentials']);
-        Route::post('purchases/{purchase}/receive', [PurchaseController::class, 'receive'])
+        Route::post('purchases/{purchaseId}/receive', [PurchaseController::class, 'receive'])
             ->middleware('must.change.credentials');
-        Route::post('purchases/{purchase}/finalize', [PurchaseController::class, 'finalize'])
+        Route::post('purchases/{purchaseId}/finalize', [PurchaseController::class, 'finalize'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+
+        Route::get('owner-purchases', [OwnerPurchaseController::class, 'index'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::post('owner-purchases', [OwnerPurchaseController::class, 'store'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::delete('owner-purchases/{id}', [OwnerPurchaseController::class, 'destroy'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::post('owner-purchases/{id}/distribute', [OwnerPurchaseController::class, 'distribute'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::get('owner-distributions', [OwnerPurchaseController::class, 'distributions'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::get('supplier-report', [OwnerPurchaseController::class, 'supplierReport'])
             ->middleware(['owner.only', 'must.change.credentials']);
 
         Route::post('stock-adjustments', [StockAdjustmentController::class, 'store'])
@@ -116,14 +146,26 @@ Route::prefix('v1')->group(function (): void {
         Route::get('stock-history', [StockHistoryController::class, 'index'])
             ->middleware('must.change.credentials');
 
+        Route::get('invoices', [InvoiceController::class, 'index'])
+            ->middleware('must.change.credentials');
         Route::post('invoices', [InvoiceController::class, 'store'])
             ->middleware('must.change.credentials');
+        Route::get('invoices/{invoiceId}', [InvoiceController::class, 'show'])
+            ->middleware('must.change.credentials');
+        Route::delete('invoices/{invoiceId}', [InvoiceController::class, 'destroy'])
+            ->middleware('must.change.credentials');
+        Route::get('return-products', [InvoiceController::class, 'returnProducts'])
+            ->middleware('must.change.credentials');
+        Route::get('sell-report', [InvoiceController::class, 'sellReport'])
+            ->middleware('must.change.credentials'); 
         Route::get('invoices/{invoice}/print', [InvoicePrintController::class, 'show'])
             ->middleware('must.change.credentials');
         Route::post('invoices/{invoice}/void', [SaleReturnController::class, 'void'])
             ->middleware('must.change.credentials');
         Route::post('sale-returns/{saleReturn}/approve', [SaleReturnController::class, 'approve'])
             ->middleware(['owner.only', 'must.change.credentials']);
+        Route::get('warranties', [WarrantyController::class, 'warranties'])
+            ->middleware('must.change.credentials');
         Route::post('warranty/claims', [WarrantyController::class, 'storeClaim'])
             ->middleware('must.change.credentials');
         Route::get('warranty/claims', [WarrantyController::class, 'index'])
@@ -142,6 +184,10 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('must.change.credentials');
         Route::post('payment-accounts', [FinanceController::class, 'storePaymentAccount'])
             ->middleware(['owner.only', 'must.change.credentials']);
+        Route::put('payment-accounts/{id}', [FinanceController::class, 'updatePaymentAccount'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::delete('payment-accounts/{id}', [FinanceController::class, 'destroyPaymentAccount'])
+            ->middleware(['owner.only', 'must.change.credentials']);
 
         Route::get('cash-sessions', [FinanceController::class, 'indexCashSessions'])
             ->middleware('must.change.credentials');
@@ -159,6 +205,16 @@ Route::prefix('v1')->group(function (): void {
 
         Route::get('store/dashboard', [StoreDashboardController::class, 'index'])
             ->middleware('must.change.credentials');
+
+        Route::get('sms-settings', [SmsSettingController::class, 'show'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::put('sms-settings', [SmsSettingController::class, 'update'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+
+        Route::get('branding', [BrandingController::class, 'show'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+        Route::put('branding', [BrandingController::class, 'update'])
+            ->middleware(['owner.only', 'must.change.credentials']);
 
         Route::get('settings', [SettingController::class, 'show'])
             ->middleware('must.change.credentials');

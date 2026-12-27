@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, type OwnerSummary } from '../api/client'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 
 interface ManagerItem {
   id: string
@@ -51,8 +52,26 @@ export default function Settings() {
   const [mgrEmail, setMgrEmail] = useState('')
   const [mgrPassword, setMgrPassword] = useState('')
 
+  // 5. SMS Settings
+  const [smsEnabled, setSmsEnabled] = useState(false)
+  const [smsProvider, setSmsProvider] = useState<'bulksmsbd' | 'alphasms' | 'custom'>('bulksmsbd')
+  const [smsApiKey, setSmsApiKey] = useState('')
+  const [smsHasApiKey, setSmsHasApiKey] = useState(false)
+  const [smsApiKeyLast4, setSmsApiKeyLast4] = useState('')
+  const [smsSenderId, setSmsSenderId] = useState('')
+  const [smsApiUrl, setSmsApiUrl] = useState('')
+  const [smsTemplate, setSmsTemplate] = useState(
+    'Thank you for shopping at {store}. Your invoice {invoice_no} total {total}. View invoice: {link}',
+  )
+  const [smsSaving, setSmsSaving] = useState(false)
+
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+
+  useEscapeClose(statusMessage !== null || errorMessage !== null, () => {
+    setStatusMessage(null)
+    setErrorMessage(null)
+  })
 
   useEffect(() => {
     if (!statusMessage && !errorMessage) return
@@ -104,6 +123,84 @@ export default function Settings() {
         // keep local state if API is unavailable
       }
     })()
+
+    void (async () => {
+      try {
+        const res = await api<{
+          data?: {
+            enabled?: boolean
+            provider?: string
+            api_url?: string | null
+            has_api_key?: boolean
+            api_key_last4?: string | null
+            sender_id?: string | null
+            message_template?: string | null
+          }
+        }>('/api/v1/sms-settings')
+        const sms = res.data ?? {}
+        setSmsEnabled(Boolean(sms.enabled))
+        if (sms.provider === 'bulksmsbd' || sms.provider === 'alphasms' || sms.provider === 'custom') {
+          setSmsProvider(sms.provider)
+        }
+        setSmsApiUrl(sms.api_url ?? '')
+        setSmsHasApiKey(Boolean(sms.has_api_key))
+        setSmsApiKeyLast4(sms.api_key_last4 ?? '')
+        setSmsSenderId(sms.sender_id ?? '')
+        if (sms.message_template) setSmsTemplate(sms.message_template)
+      } catch {
+        // SMS settings endpoint unavailable; keep defaults
+      }
+    })()
+
+    void (async () => {
+      try {
+        const res = await api<{
+          data?: { company_name?: string | null; logo_url?: string | null }
+          company_name?: string | null
+          logo_url?: string | null
+        }>('/api/v1/branding')
+        const branding = res.data ?? res
+        const serverName = branding.company_name?.trim() ? branding.company_name : ''
+        const serverLogo = branding.logo_url?.trim() ? branding.logo_url : null
+
+        let localName = ''
+        let localLogo: string | null = null
+        try {
+          const saved = localStorage.getItem('laverkhata.settings')
+          if (saved) {
+            const parsed = JSON.parse(saved) as {
+              storeName?: string
+              logoPreview?: string | null
+            }
+            localName = parsed.storeName ?? ''
+            localLogo = parsed.logoPreview ?? null
+          }
+        } catch {
+          // ignore invalid local cache
+        }
+
+        const serverEmpty = !serverName && !serverLogo
+        const localEmpty = !localName && !localLogo
+
+        if (serverEmpty && !localEmpty) {
+          // One-time migration: push existing local branding to the server
+          await api('/api/v1/branding', {
+            method: 'PUT',
+            body: JSON.stringify({ company_name: localName, logo_url: localLogo }),
+          })
+        } else if (!serverEmpty && localEmpty) {
+          setCompanyName(serverName)
+          setLogoPreview(serverLogo)
+          localStorage.setItem(
+            'laverkhata.settings',
+            JSON.stringify({ storeName: serverName, logoPreview: serverLogo }),
+          )
+          window.dispatchEvent(new Event('laverkhata:settings-updated'))
+        }
+      } catch {
+        // Branding endpoint unavailable; keep local branding
+      }
+    })()
   }, [])
 
   function handleLogoChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -128,7 +225,13 @@ export default function Settings() {
       JSON.stringify({ storeName: companyName, logoPreview }),
     )
     window.dispatchEvent(new Event('laverkhata:settings-updated'))
-    setStatusMessage('Company name & logo saved.')
+    void api('/api/v1/branding', {
+      method: 'PUT',
+      body: JSON.stringify({ company_name: companyName, logo_url: logoPreview }),
+    }).catch(() => {
+      // Branding endpoint unavailable; local save already done
+    })
+    setStatusMessage('Company name & logo saved.') 
   }
 
   async function handleSaveAdminCredentials(e: React.FormEvent) {
@@ -219,6 +322,16 @@ export default function Settings() {
     localStorage.setItem('laverkhata.managers', JSON.stringify(next))
   }
 
+  async function refreshManagers() {
+    try {
+      const mgrList = await api<ManagerItem[] | { data?: ManagerItem[] }>('/api/v1/managers')
+      const list = Array.isArray(mgrList) ? mgrList : (mgrList.data ?? [])
+      persistManagers(list)
+    } catch {
+      // keep current list if refresh fails
+    }
+  }
+
   async function handleSaveManager(e: React.FormEvent) {
     e.preventDefault()
     setErrorMessage(null)
@@ -300,6 +413,7 @@ export default function Settings() {
     setMgrUsername('')
     setMgrEmail('')
     setMgrPassword('')
+    await refreshManagers()
     setStatusMessage('Manager credential created.')
   }
 
@@ -325,6 +439,41 @@ export default function Settings() {
       setMgrPassword('')
     }
     setStatusMessage('Manager removed.')
+  }
+
+  async function handleSaveSmsSettings(e: React.FormEvent) {
+    e.preventDefault()
+    setErrorMessage(null)
+    setStatusMessage(null)
+    setSmsSaving(true)
+    try {
+      const res = await api<{
+        data?: { has_api_key?: boolean; api_key_last4?: string | null }
+      }>('/api/v1/sms-settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          enabled: smsEnabled,
+          provider: smsProvider,
+          api_key: smsApiKey.trim(),
+          sender_id: smsSenderId.trim(),
+          api_url: smsProvider === 'custom' ? smsApiUrl.trim() : '',
+          message_template: smsTemplate.trim(),
+        }),
+      })
+      if (res.data) {
+        setSmsHasApiKey(Boolean(res.data.has_api_key))
+        setSmsApiKeyLast4(res.data.api_key_last4 ?? '')
+      } else if (smsApiKey.trim()) {
+        setSmsHasApiKey(true)
+        setSmsApiKeyLast4(smsApiKey.trim().slice(-4))
+      }
+      setSmsApiKey('')
+      setStatusMessage('SMS settings saved.')
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Could not save SMS settings.')
+    } finally {
+      setSmsSaving(false)
+    }
   }
 
   return (
@@ -664,6 +813,118 @@ export default function Settings() {
           </div>
         </div>
       </section>
+
+      {/* 5. SMS Settings */}
+      <form
+        onSubmit={(e) => void handleSaveSmsSettings(e)}
+        className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-5"
+      >
+        <div>
+          <h2 className="text-lg font-semibold text-ink-dark">SMS Settings</h2>
+          <p className="text-xs text-text-muted mt-0.5">
+            When an invoice is created, the customer receives an SMS with the invoice link.
+          </p>
+        </div>
+
+        <label className="flex items-center gap-3 cursor-pointer">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={smsEnabled}
+            onClick={() => setSmsEnabled(!smsEnabled)}
+            className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${smsEnabled ? 'bg-gradient-to-r from-[#1689D8] to-[#0B4F8A]' : 'bg-silver-muted/70'}`}
+          >
+            <span
+              className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${smsEnabled ? 'left-[22px]' : 'left-0.5'}`}
+            />
+          </button>
+          <span className="text-sm font-medium text-ink-dark">Enable SMS</span>
+          <span className="text-xs text-text-muted">{smsEnabled ? 'On' : 'Off'}</span>
+        </label>
+
+        <div className="grid gap-5 sm:grid-cols-2">
+          <div>
+            <label className="block text-sm font-medium text-ink-dark mb-1.5">SMS Provider</label>
+            <select
+              value={smsProvider}
+              onChange={(e) => setSmsProvider(e.target.value as 'bulksmsbd' | 'alphasms' | 'custom')}
+              className="w-full rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
+            >
+              <option value="bulksmsbd">BulkSMS BD</option>
+              <option value="alphasms">Alpha SMS</option>
+              <option value="custom">Custom API</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-ink-dark mb-1.5">API Key</label>
+            <input
+              type="password"
+              value={smsApiKey}
+              onChange={(e) => setSmsApiKey(e.target.value)}
+              placeholder={smsHasApiKey ? `Saved ••••${smsApiKeyLast4} — leave blank to keep` : 'Enter gateway API key'}
+              autoComplete="off"
+              className="w-full rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-ink-dark mb-1.5">Sender ID (Masking Name, Optional)</label>
+            <input
+              type="text"
+              value={smsSenderId}
+              onChange={(e) => setSmsSenderId(e.target.value)}
+              placeholder="e.g. TechAsia"
+              className="w-full rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
+            />
+          </div>
+
+          {smsProvider === 'custom' ? (
+            <div>
+              <label className="block text-sm font-medium text-ink-dark mb-1.5">API URL</label>
+              <input
+                type="text"
+                value={smsApiUrl}
+                onChange={(e) => setSmsApiUrl(e.target.value)}
+                placeholder="https://gateway.example.com/send?key={api_key}&sender={sender}&to={number}&msg={message}"
+                className="w-full rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
+              />
+              <p className="mt-1 text-xs text-text-muted">
+                Use placeholders {'{api_key}'} {'{sender}'} {'{number}'} {'{message}'} in the URL.
+              </p>
+            </div>
+          ) : null}
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-ink-dark mb-1.5">Message Template</label>
+          <textarea
+            value={smsTemplate}
+            onChange={(e) => setSmsTemplate(e.target.value)}
+            rows={3}
+            className="w-full rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
+          />
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-text-muted">
+              Placeholders: {'{store}'} {'{invoice_no}'} {'{link}'} {'{total}'} {'{customer}'}
+            </p>
+            <p className="text-xs font-medium text-text-muted">
+              {smsTemplate.length} characters · {Math.max(1, Math.ceil(smsTemplate.length / 160))} SMS
+              {Math.ceil(smsTemplate.length / 160) > 1 ? ' parts' : ' part'} (160 characters per part)
+            </p>
+          </div>
+        </div>
+
+        <div>
+          <button
+            type="submit"
+            disabled={smsSaving}
+            className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand hover:opacity-95 transition disabled:opacity-60"
+          >
+            {smsSaving ? 'Saving…' : 'Save SMS Settings'}
+          </button>
+        </div>
+      </form>
     </div>
   )
 }

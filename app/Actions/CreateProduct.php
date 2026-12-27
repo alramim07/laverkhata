@@ -49,6 +49,7 @@ final class CreateProduct
                 'category_id' => $category->id,
                 'brand_id' => $brand->id,
                 'name' => trim((string) $data['name']),
+                'supplier_name' => $this->nullableString($data['supplier_name'] ?? null),
                 'purchase_price' => (string) $data['purchase_price'],
                 'sale_price' => (string) $data['sale_price'],
                 'serialization_policy' => (string) ($data['serialization_policy'] ?? 'none'),

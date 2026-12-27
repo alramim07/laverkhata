@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { api, resolveStoreId } from '../api/client'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 
 interface BrandItem {
   id: string
@@ -14,6 +15,17 @@ export default function StoreBrands() {
   const [storeId, setStoreId] = useState('')
   const [items, setItems] = useState<BrandItem[]>([])
   const [name, setName] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [toast, setToast] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEscapeClose(toast !== null, () => setToast(null))
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [toast])
 
   useEffect(() => {
     void (async () => {
@@ -27,13 +39,34 @@ export default function StoreBrands() {
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault()
-    if (!storeId || !name.trim()) return
-    const created = await api<BrandItem>('/api/v1/brands', {
-      method: 'POST',
-      body: JSON.stringify({ store_id: storeId, name: name.trim() }),
-    })
-    setItems((prev) => [...prev, created])
-    setName('')
+    const brandName = name.trim()
+    if (!storeId || !brandName || adding) return
+    try {
+      setAdding(true)
+      setError(null)
+      const res = await api<{ data?: BrandItem } | BrandItem>('/api/v1/brands', {
+        method: 'POST',
+        body: JSON.stringify({ store_id: storeId, name: brandName }),
+      })
+      const created = (res as { data?: BrandItem }).data ?? (res as BrandItem)
+      setItems((prev) =>
+        [
+          ...prev,
+          {
+            ...created,
+            name: created.name || brandName,
+            total_products: created.total_products ?? 0,
+            category_count: created.category_count ?? 0,
+          },
+        ].sort((a, b) => a.name.localeCompare(b.name)),
+      )
+      setName('')
+      setToast(`Brand "${created.name || brandName}" added successfully.`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add brand.')
+    } finally {
+      setAdding(false)
+    }
   }
 
   return (
@@ -42,6 +75,12 @@ export default function StoreBrands() {
         <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">Brands</p>
         <h1 className="mt-1 text-3xl font-bold text-ink-dark">Product Brands</h1>
       </div>
+
+      {error ? (
+        <div className="rounded-xl border border-accent-coral/30 bg-accent-coral/10 px-4 py-3 text-sm text-accent-coral" role="alert">
+          {error}
+        </div>
+      ) : null}
 
       <form onSubmit={(e) => void handleAdd(e)} className="flex gap-3">
         <input
@@ -54,9 +93,10 @@ export default function StoreBrands() {
         />
         <button
           type="submit"
-          className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand"
+          disabled={adding}
+          className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand disabled:opacity-60"
         >
-          + Add Brand
+          {adding ? 'Adding…' : '+ Add Brand'}
         </button>
       </form>
 
@@ -80,6 +120,15 @@ export default function StoreBrands() {
           </tbody>
         </table>
       </section>
+
+      {toast ? (
+        <div className="fixed bottom-6 right-6 z-[70] flex items-center gap-3 rounded-2xl bg-ink-dark px-5 py-3.5 text-sm font-medium text-white shadow-2xl">
+          <span>{toast}</span>
+          <button type="button" onClick={() => setToast(null)} aria-label="Close" className="text-white/70 hover:text-white">
+            ✕
+          </button>
+        </div>
+      ) : null}
     </div>
   )
 }

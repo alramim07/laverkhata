@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { api, resolveStoreId } from '../api/client'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 
 interface ContactItem {
   id: string
@@ -8,11 +9,13 @@ interface ContactItem {
   name: string
   mobile: string
   alternate_number?: string
+  address?: string
   brands?: string[]
   purchases_count?: number
   product_name?: string
   quantity?: number
   total_amount?: string | number
+  due_amount?: string | number
 }
 
 export default function StoreContacts() {
@@ -66,6 +69,9 @@ export default function StoreContacts() {
   const [brands, setBrands] = useState<Array<{ id: string; name: string }>>([])
   const [toast, setToast] = useState<string | null>(null)
 
+  useEscapeClose(brandDropdownOpen, () => setBrandDropdownOpen(false))
+  useEscapeClose(toast !== null, () => setToast(null))
+
   useEffect(() => {
     void (async () => {
       try {
@@ -73,9 +79,9 @@ export default function StoreContacts() {
         if (!targetId) return
         setStoreId(targetId)
         const [sup, cus, br] = await Promise.all([
-          isManager ? Promise.resolve([]) : api<{ data?: ContactItem[] } | ContactItem[]>(`/api/v1/suppliers?store_id=${targetId}`).catch(() => []),
+          api<{ data?: ContactItem[] } | ContactItem[]>(`/api/v1/suppliers?store_id=${targetId}`).catch(() => []),
           api<{ data?: ContactItem[] } | ContactItem[]>(`/api/v1/customers?store_id=${targetId}`).catch(() => []),
-          isManager ? Promise.resolve([]) : api<{ data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>>(`/api/v1/brands?store_id=${targetId}`).catch(() => []),
+          api<{ data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>>(`/api/v1/brands?store_id=${targetId}`).catch(() => []),
         ])
         setSuppliers(Array.isArray(sup) ? sup : (sup.data ?? []))
         setCustomers(Array.isArray(cus) ? cus : (cus.data ?? []))
@@ -148,7 +154,7 @@ export default function StoreContacts() {
 
       {tab !== 'customers' ? (
         <div className="flex flex-wrap gap-2">
-          {(['add', ...(isManager ? [] : (['suppliers'] as const))] as const).map((t) => (
+          {(['add', 'suppliers'] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -348,10 +354,11 @@ export default function StoreContacts() {
                     <>
                       <th className="pb-2 pr-4">Product Name/Model</th>
                       <th className="pb-2 pr-4">Quantity</th>
-                      <th className="pb-2">Total Amount</th>
+                      <th className="pb-2 pr-4">Total Amount</th>
+                      <th className="pb-2">Due Amount</th>
                     </>
                   ) : (
-                    <th className="pb-2">Details</th>
+                    <th className="pb-2">Address</th>
                   )}
                 </tr>
               </thead>
@@ -364,10 +371,17 @@ export default function StoreContacts() {
                       <>
                         <td className="py-2.5 pr-4 text-text-muted">{c.product_name || '—'}</td>
                         <td className="py-2.5 pr-4 text-text-muted">{c.quantity ?? c.purchases_count ?? 0}</td>
-                        <td className="py-2.5 font-medium text-ink-dark">{c.total_amount ?? '0.00'}</td>
+                        <td className="py-2.5 pr-4 font-medium text-ink-dark">{c.total_amount ?? '0.00'}</td>
+                        <td
+                          className={`py-2.5 font-bold ${
+                            Number(c.due_amount ?? 0) > 0 ? 'text-accent-coral' : 'text-text-muted'
+                          }`}
+                        >
+                          {(Number(c.due_amount ?? 0) || 0).toFixed(2)}
+                        </td>
                       </>
                     ) : (
-                      <td className="py-2.5 text-text-muted">{c.alternate_number || '—'}</td>
+                      <td className="py-2.5 text-text-muted">{c.address || c.alternate_number || '—'}</td>
                     )}
                   </tr>
                 ))}

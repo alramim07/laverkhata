@@ -35,7 +35,9 @@ enum PurchaseState: string
     private function allowed(): array
     {
         return match ($this) {
-            self::Draft => [self::PendingApproval, self::Cancelled],
+            // A saved purchase is sent straight for owner approval, so the owner
+            // can approve/reject it directly from Draft as well.
+            self::Draft => [self::PendingApproval, self::ApprovedAwaitingReceipt, self::Rejected, self::Cancelled],
             self::PendingApproval => [self::ApprovedAwaitingReceipt, self::Rejected, self::Cancelled],
             self::ApprovedAwaitingReceipt => [self::PartiallyReceived, self::ReceivedAwaitingFinalConfirmation, self::Cancelled],
             self::PartiallyReceived => [self::PartiallyReceived, self::ReceivedAwaitingFinalConfirmation, self::Cancelled],

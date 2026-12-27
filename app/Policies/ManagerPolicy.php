@@ -17,6 +17,7 @@ final class ManagerPolicy
 
     public function delete(Authenticatable $user, Manager $manager): bool
     {
-        return $user instanceof Owner && $user->id === $manager->owner_id;
+        return $user instanceof Owner
+            && ($user->id === $manager->owner_id || $user->id === $manager->store?->owner_id);
     }
 }

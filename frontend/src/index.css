@@ -150,6 +150,26 @@ body {
   color: white;
 }
 
+/* Invoice print: only the marked invoice paper prints */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .invoice-printing,
+  .invoice-printing * {
+    visibility: visible;
+  }
+  .invoice-printing {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+  }
+  @page {
+    size: A4;
+    margin: 10mm;
+  }
+}
+
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
   *,

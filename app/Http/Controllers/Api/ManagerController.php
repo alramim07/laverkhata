@@ -13,6 +13,7 @@ use App\Models\Owner;
 use App\Models\Store;
 use App\Models\TillSession;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 final class ManagerController extends Controller
@@ -29,7 +30,10 @@ final class ManagerController extends Controller
         $owner = $request->user();
 
         $managers = Manager::query()
-            ->where('owner_id', $owner->id)
+            ->where(function ($query) use ($owner): void {
+                $query->where('owner_id', $owner->id)
+                    ->orWhereHas('store', fn ($store) => $store->where('owner_id', $owner->id));
+            })
             ->with('store:id,name')
             ->orderBy('name')
             ->get()

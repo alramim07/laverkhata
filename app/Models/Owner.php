@@ -30,9 +30,11 @@ class Owner extends Model implements AuthenticatableContract, AuthorizableContra
         'store_limit',
         'store_count',
         'must_change_password',
+        'sms_settings_json',
+        'branding_json',
     ];
 
-    protected $hidden = ['password'];
+    protected $hidden = ['password', 'sms_settings_json'];
 
     protected function casts(): array
     {
@@ -40,6 +42,8 @@ class Owner extends Model implements AuthenticatableContract, AuthorizableContra
             'store_limit' => 'integer',
             'store_count' => 'integer',
             'must_change_password' => 'boolean',
+            'sms_settings_json' => 'array',
+            'branding_json' => 'array',
         ];
     }
 

@@ -29,16 +29,23 @@ final class CategoryController extends Controller
 
         $categories = Category::query()
             ->withCount('products')
+            ->with('products.stockBalance')
             ->orderBy('name')
             ->get()
-            ->map(static fn (Category $category): array => [
-                'id' => $category->id,
-                'name' => $category->name,
-                'status' => $category->status,
-                'products_count' => (int) $category->products_count,
-                'total_quantity' => 0,
-            ])
-            ->values();
+            ->map(static function (Category $category): array {
+                $quantity = $category->products->sum(
+                    static fn ($product): float => (float) ($product->stockBalance?->quantity_on_hand ?? 0)
+                );
+
+                return [
+                    'id' => $category->id,
+                    'name' => $category->name,
+                    'status' => $category->status,
+                    'products_count' => (int) $category->products_count,
+                    'total_quantity' => $quantity == (int) $quantity ? (int) $quantity : $quantity,
+                ];
+            })
+            ->values(); 
 
         return response()->json(['data' => $categories]);
     }

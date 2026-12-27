@@ -6,6 +6,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class SaleInvoice extends TenantModel
@@ -22,7 +23,20 @@ class SaleInvoice extends TenantModel
         'vat_amount',
         'total_amount',
         'status',
+        'public_token',
     ];
+
+    protected $hidden = ['public_token'];
+
+    public function customer(): BelongsTo
+    {
+        return $this->belongsTo(Customer::class);
+    }
+
+    public function store(): BelongsTo
+    {
+        return $this->belongsTo(Store::class);
+    }
 
     public function items(): HasMany
     {

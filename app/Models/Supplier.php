@@ -21,6 +21,7 @@ class Supplier extends TenantModel
         'mobile',
         'alternate_mobile',
         'company_name',
+        'address',
         'opening_due',
         'notes',
         'status',

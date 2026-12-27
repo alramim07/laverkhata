@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 
 export default function ManagerLogin() {
   const navigate = useNavigate()
-  const [login, setLogin] = useState('')
+  const [searchParams] = useSearchParams()
+  const [login, setLogin] = useState(() => searchParams.get('login') ?? '')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState<string | null>(null)

@@ -4,20 +4,116 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\CreateContact;
 use App\Actions\Sale\CreateInvoice;
+use App\Actions\Stock\PostMovement;
 use App\Domain\Pricing\VatMode;
 use App\Http\Controllers\Controller;
+use App\Models\Customer;
+use App\Models\Notification;
 use App\Models\Owner;
+use App\Models\Product;
+use App\Models\ReturnProduct;
+use App\Models\StockBalance;
+use App\Models\SaleInvoice;
+use App\Models\SerializedUnit;
 use App\Models\Store;
+use App\Services\SmsService;
 use App\Tenancy\TenantContext;
+use App\Tenancy\TenantScope;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 final class InvoiceController extends Controller
 {
-    public function __construct(private readonly CreateInvoice $createInvoice)
+    public function __construct(
+        private readonly CreateInvoice $createInvoice,
+        private readonly CreateContact $contacts,
+        private readonly PostMovement $postMovement,
+    ) {
+    }
+
+    public function index(Request $request): JsonResponse
     {
+        $validated = $request->validate([
+            'store_id' => ['required', 'string'],
+        ]);
+
+        $store = $this->resolveStore($request, $validated['store_id']);
+        TenantContext::set($store);
+
+        $branding = $this->brandingFor($store);
+        $invoices = SaleInvoice::query()
+            ->where('store_id', $store->id)
+            ->with(['customer', 'payments', 'items'])
+            ->latest()
+            ->get()
+            ->map(fn (SaleInvoice $invoice): array => [
+                ...$this->serializeInvoice($invoice),
+                'company_name' => $branding['company_name'],
+                'logo_url' => $branding['logo_url'],
+                'store_name' => $branding['store_name'],
+            ])
+            ->values();
+
+        return response()->json(['data' => $invoices]);
+    }
+
+    public function show(Request $request, string $invoiceId): JsonResponse
+    {
+        $validated = $request->validate([
+            'store_id' => ['required', 'string'],
+        ]);
+
+        $store = $this->resolveStore($request, $validated['store_id']);
+        TenantContext::set($store);
+
+        $invoice = SaleInvoice::query()
+            ->where('store_id', $store->id)
+            ->with(['customer', 'payments', 'store', 'items.product', 'items.variant', 'items.serializedUnit'])
+            ->find($invoiceId);
+
+        if ($invoice === null) {
+            abort(404);
+        }
+
+        $branding = $this->brandingFor($invoice->store ?? $store);
+
+        return response()->json(['data' => [
+            ...$this->serializeInvoice($invoice),
+            'company_name' => $branding['company_name'],
+            'logo_url' => $branding['logo_url'],
+            'store_name' => $branding['store_name'],
+            'branding' => $branding,
+            'store' => [
+                'name' => $invoice->store?->name ?? $store->name,
+                'slug' => $invoice->store?->slug ?? $store->slug,
+            ],
+            'customer' => $invoice->customer ? [
+                'id' => $invoice->customer->id,
+                'name' => $invoice->customer->name,
+                'mobile' => $invoice->customer->mobile,
+                'address' => $invoice->customer->address,
+            ] : null,
+            'items' => $invoice->items->map(static fn ($item): array => [
+                'product_name' => $item->product?->name,
+                'variant_name' => $item->variant?->name,
+                'imei' => $item->serializedUnit?->imei ?? $item->serializedUnit?->serial,
+                'serial' => $item->serializedUnit?->serial,
+                'quantity' => (int) $item->quantity,
+                'unit_price' => $item->unit_price,
+                'net_amount' => $item->net_amount,
+            ])->values(),
+            'payments' => $invoice->payments->map(static fn ($payment): array => [
+                'method' => $payment->method,
+                'amount' => $payment->amount,
+                'created_at' => $payment->created_at,
+            ])->values(),
+        ]]);
     }
 
     public function store(Request $request): JsonResponse
@@ -25,33 +121,400 @@ final class InvoiceController extends Controller
         $validated = $request->validate([
             'store_id' => ['required', 'string'],
             'customer_id' => ['nullable', 'string'],
-            'lines' => ['required', 'array', 'min:1'],
-            'lines.*.product_id' => ['required', 'string'],
-            'lines.*.quantity' => ['required', 'integer', 'min:1'],
+            'customer_name' => ['nullable', 'string', 'max:255'],
+            'customer_number' => ['nullable', 'string', 'max:50'],
+            'customer_address' => ['nullable', 'string'],
+            'remarks' => ['nullable', 'string'],
+            'payment_method' => ['nullable', 'string', 'max:50'],
+            'paid_amount' => ['nullable', 'numeric', 'min:0'],
+            'items' => ['nullable', 'array', 'min:1'],
+            'items.*.imei' => ['nullable', 'string', 'required_without_all:items.*.product_id,items.*.serial'],
+            'items.*.serial' => ['nullable', 'string', 'required_without_all:items.*.product_id,items.*.imei'],
+            'items.*.product_id' => ['nullable', 'string', 'required_without_all:items.*.imei,items.*.serial'],
+            'items.*.qty' => ['nullable', 'integer', 'min:1'],
+            'items.*.warranty_months' => ['nullable', 'integer', 'min:0', 'max:120'],
+            'lines' => ['required_without:items', 'array', 'min:1'],
+            'lines.*.product_id' => ['required_with:lines', 'string'],
+            'lines.*.quantity' => ['required_with:lines', 'integer', 'min:1'],
             'lines.*.serialized_unit_ids' => ['nullable', 'array'],
             'lines.*.serialized_unit_ids.*' => ['string'],
-            'payments' => ['required', 'array', 'min:1'],
-            'payments.*.method' => ['required', 'string', 'max:50'],
-            'payments.*.amount' => ['required', 'numeric', 'min:0'],
+            'payments' => ['required_without:payment_method', 'array', 'min:1'],
+            'payments.*.method' => ['required_with:payments', 'string', 'max:50'],
+            'payments.*.amount' => ['required_with:payments', 'numeric', 'min:0'],
             'discount' => ['nullable', 'numeric', 'min:0'],
+            'warranty_months' => ['nullable', 'integer', 'min:0', 'max:120'],
+            'warranty_time' => ['nullable', 'integer', 'min:0', 'max:120'],
+            'lines.*.warranty_months' => ['nullable', 'integer', 'min:0', 'max:120'],
             'vat_mode' => ['nullable', 'string', 'in:inclusive,exclusive'],
         ]);
 
         $store = $this->resolveStore($request, $validated['store_id']);
         TenantContext::set($store);
 
+        // POS UI payload: items by IMEI -> canonical lines.
+        $lines = $validated['lines'] ?? null;
+        if (! empty($validated['items'])) {
+            $lines = [];
+            foreach ($validated['items'] as $item) {
+                // Product Name search sale: {product_id, qty} without IMEI.
+                if (! empty($item['product_id']) && empty($item['imei']) && empty($item['serial'])) {
+                    $product = Product::query()
+                        ->where('store_id', $store->id)
+                        ->find($item['product_id']);
+                    if ($product === null) {
+                        return response()->json(['message' => 'Product was not found in this store.'], 422);
+                    }
+                    if ($product->serialization_policy !== 'none') {
+                        return response()->json([
+                            'message' => "This product needs an IMEI/Serial: {$product->name}. Scan or enter its IMEI or SL code to sell it.",
+                        ], 422);
+                    }
+                    $qty = max(1, (int) ($item['qty'] ?? 1));
+                    $onHand = (float) (StockBalance::query()
+                        ->where('store_id', $store->id)
+                        ->where('product_id', $product->id)
+                        ->value('quantity_on_hand') ?? 0);
+                    if ($qty > $onHand) {
+                        return response()->json([
+                            'message' => "Insufficient stock for {$product->name}: {$onHand} available, {$qty} requested.",
+                        ], 422);
+                    }
+                    $lines[] = [
+                        'product_id' => $product->id,
+                        'quantity' => $qty,
+                        'serialized_unit_ids' => [],
+                        'warranty_months' => $item['warranty_months'] ?? null,
+                    ];
+                    continue;
+                }
+                // IMEI field accepts an IMEI or an SL/serial code.
+                $code = trim((string) ($item['imei'] ?? $item['serial'] ?? ''));
+                $unit = SerializedUnit::query()
+                    ->where('store_id', $store->id)
+                    ->where(fn ($q) => $q->where('imei', $code)->orWhere('serial', $code))
+                    ->first();
+                if ($unit === null) {
+                    return response()->json([
+                        'message' => "IMEI/Serial {$code} was not found in this store or is not in stock.",
+                    ], 422);
+                }
+                if ($unit->status !== 'in_stock') {
+                    return response()->json([
+                        'message' => "IMEI/Serial {$code} is not in stock (status: {$unit->status}).",
+                    ], 422);
+                }
+                // One IMEI = one physical unit, quantity capped at 1.
+                $lines[] = [
+                    'product_id' => $unit->product_id,
+                    'quantity' => 1,
+                    'serialized_unit_ids' => [$unit->id],
+                    'warranty_months' => $item['warranty_months'] ?? null,
+                ];
+            }
+        }
+
+        $payments = $validated['payments'] ?? null;
+        if (! empty($validated['payment_method'])) {
+            $payments = [[
+                'method' => $validated['payment_method'],
+                'amount' => $validated['paid_amount'] ?? 0,
+            ]];
+        }
+
+        // Customer auto-create from invoice details (appears in Customer List).
+        $customerId = $validated['customer_id'] ?? null;
+        $customer = null;
+        $customerCreated = false;
+        $customerName = $this->nullableString($validated['customer_name'] ?? null);
+        $customerNumber = $this->nullableString($validated['customer_number'] ?? null);
+        $customerAddress = $this->nullableString($validated['customer_address'] ?? null);
+
+        if ($customerId === null && ($customerName !== null || $customerNumber !== null)) {
+            $customer = $customerNumber !== null
+                ? Customer::query()->where('store_id', $store->id)->where('mobile', $customerNumber)->first()
+                : null;
+            $customer ??= $customerName !== null
+                ? Customer::query()->where('store_id', $store->id)->where('name', $customerName)->first()
+                : null;
+
+            if ($customer === null) {
+                $owner = Owner::query()->findOrFail($store->owner_id);
+                $customer = $this->contacts->customer($owner, $store, [
+                    'name' => $customerName ?? 'Walk-in Customer',
+                    'mobile' => $customerNumber,
+                    'address' => $customerAddress,
+                    'notes' => $this->nullableString($validated['remarks'] ?? null),
+                ]);
+                $customerCreated = true;
+            } elseif ($customerAddress !== null && empty($customer->address)) {
+                $customer->update(['address' => $customerAddress]);
+            }
+            $customerId = $customer->id;
+        }
+
         try {
             $invoice = $this->createInvoice->execute(
-                $validated['lines'],
-                $validated['customer_id'] ?? null,
-                $validated['payments'],
+                $lines,
+                $customerId,
+                $payments,
                 isset($validated['discount']) ? (string) $validated['discount'] : null,
                 VatMode::from($validated['vat_mode'] ?? 'exclusive'),
                 [
                     'actor_role' => $request->user() instanceof Owner ? 'owner' : 'manager',
                     'allow_below_cost' => !($request->user() instanceof Owner), // managers can trigger owner approval
+                    'warranty_months' => $validated['warranty_months'] ?? $validated['warranty_time'] ?? null,
                 ],
             );
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        $customer ??= $customerId !== null ? Customer::query()->find($customerId) : null;
+        $paidAmount = collect($payments)->sum(fn ($payment): float => (float) ($payment['amount'] ?? 0));
+
+        // Public invoice link + auto SMS to customer (never fails the invoice).
+        $smsStatus = 'skipped';
+        try {
+            if (empty($invoice->public_token)) {
+                $invoice->public_token = Str::random(32);
+                $invoice->save();
+            }
+            $mobile = $customer?->mobile ?? $customerNumber;
+            if (! empty($mobile)) {
+                $owner = Owner::query()->find($store->owner_id);
+                if ($owner !== null) {
+                    $template = SmsService::settingsFor($owner)['message_template'];
+                    $message = str_replace(
+                        ['{store}', '{invoice_no}', '{link}', '{total}', '{customer}'],
+                        [
+                            $store->name,
+                            (string) $invoice->invoice_number,
+                            url('/'.rawurlencode((string) $invoice->invoice_number)),
+                            number_format((float) $invoice->total_amount, 2, '.', ''),
+                            $customer?->name ?? $customerName ?? 'Customer',
+                        ],
+                        $template,
+                    );
+                    $smsStatus = app(SmsService::class)->send($owner, (string) $mobile, $message, $store->id, $invoice->id);
+                }
+            }
+        } catch (\Throwable) {
+            $smsStatus = 'failed';
+        }
+
+        return response()->json(['data' => [
+            'id' => $invoice->id,
+            'invoice_number' => $invoice->invoice_number,
+            'gross_amount' => number_format((float) $invoice->net_amount + (float) ($validated['discount'] ?? 0), 2, '.', ''),
+            'discount_amount' => number_format((float) ($validated['discount'] ?? 0), 2, '.', ''),
+            'net_amount' => $invoice->net_amount,
+            'vat_amount' => $invoice->vat_amount,
+            'total_amount' => $invoice->total_amount,
+            'paid_amount' => number_format($paidAmount, 2, '.', ''),
+            'due_amount' => number_format(max(0, (float) $invoice->total_amount - $paidAmount), 2, '.', ''),
+            'status' => $invoice->status,
+            'warranty_months' => $validated['warranty_months'] ?? $validated['warranty_time'] ?? null,
+            'customer' => $customer ? [
+                'id' => $customer->id,
+                'name' => $customer->name,
+                'mobile' => $customer->mobile,
+            ] : null,
+            'customer_created' => $customerCreated,
+            'sms_status' => $smsStatus,
+            'company_name' => $this->brandingFor($store)['company_name'],
+            'logo_url' => $this->brandingFor($store)['logo_url'],
+            'store_name' => $store->name,
+            'public_link' => url('/'.rawurlencode((string) $invoice->invoice_number)),
+        ]], 201);
+    }
+
+    /**
+     * Public invoice view by invoice number (SMS link domain/INV-000001,
+     * no auth). Legacy secret-token links keep working. New invoice
+     * numbers are a global sequence (unique system-wide); legacy
+     * per-store duplicates may still exist: latest match wins.
+     * Returned invoices stay viewable with their status.
+     */
+    public function publicShow(string $token): JsonResponse
+    {
+        $key = urldecode($token);
+        $invoice = SaleInvoice::query()
+            ->withoutGlobalScope(TenantScope::class)
+            ->where(fn ($q) => $q->where('invoice_number', $key)->orWhere('public_token', $key))
+            ->with(['customer', 'payments', 'store', 'items.product', 'items.variant', 'items.serializedUnit'])
+            ->latest()
+            ->first();
+
+        if ($invoice === null) {
+            return response()->json(['message' => 'Invoice not found.'], 404);
+        }
+
+        $branding = $this->brandingFor($invoice->store);
+
+        $warrantyMonths = null;
+        foreach ($invoice->items as $item) {
+            if ($item->warranty_start_date && $item->warranty_end_date) {
+                $warrantyMonths = (int) round(\Carbon\Carbon::parse($item->warranty_start_date)->diffInMonths(\Carbon\Carbon::parse($item->warranty_end_date)));
+                break;
+            }
+        }
+
+        return response()->json(['data' => [
+            ...$this->serializeInvoice($invoice),
+            'store' => [
+                'name' => $invoice->store?->name,
+                'slug' => $invoice->store?->slug,
+            ],
+            'store_name' => $invoice->store?->name,
+            'company_name' => $branding['company_name'],
+            'logo_url' => $branding['logo_url'],
+            'branding' => $branding,
+            'customer' => $invoice->customer ? [
+                'name' => $invoice->customer->name,
+                'mobile' => $invoice->customer->mobile,
+                'address' => $invoice->customer->address,
+            ] : null,
+            'items' => $invoice->items->map(static fn ($item): array => [
+                'product_name' => $item->product?->name,
+                'variant_name' => $item->variant?->name,
+                'imei' => $item->serializedUnit?->imei ?? $item->serializedUnit?->serial,
+                'serial' => $item->serializedUnit?->serial,
+                'quantity' => (int) $item->quantity,
+                'unit_price' => $item->unit_price,
+                'net_amount' => $item->net_amount,
+                'warranty_end_date' => $item->warranty_end_date,
+            ])->values(),
+            'payments' => $invoice->payments->map(static fn ($payment): array => [
+                'method' => $payment->method,
+                'amount' => $payment->amount,
+                'created_at' => $payment->created_at,
+            ])->values(),
+            'warranty_months' => $warrantyMonths,
+        ]]);
+    }
+
+    /**
+     * Delete invoice = customer return/refund. Remarks are required and
+     * return_action decides the product's fate:
+     *  - add_to_stock: restocked (serialized unit back in_stock)
+     *  - return_product: kept as return only, NOT counted in stock
+     *    (serialized unit status 'returned', no stock movement)
+     * Either way a return_products row is recorded and the owner gets
+     * a notification. Invoice row is kept as 'returned'.
+     */
+    public function destroy(Request $request, string $invoiceId): JsonResponse
+    {
+        // Accept legacy 'reason' as remarks, but remarks end up required.
+        if (! $request->filled('remarks') && $request->filled('reason')) {
+            $request->merge(['remarks' => $request->input('reason')]);
+        }
+        $validated = $request->validate([
+            'store_id' => ['required', 'string'],
+            'remarks' => ['required', 'string', 'min:1', 'max:1000'],
+            'reason' => ['nullable', 'string', 'max:1000'],
+            'return_action' => ['required', 'string', 'in:return_product,add_to_stock'],
+        ]);
+        $remarks = trim($validated['remarks']);
+        if ($remarks === '') {
+            return response()->json(['message' => 'Remarks are required.', 'errors' => ['remarks' => ['Remarks are required.']]], 422);
+        }
+        $returnAction = $validated['return_action']; 
+        $actor = $request->user();
+        $deletedByName = $actor?->name ?? 'Unknown';
+        $deletedByRole = $actor instanceof Owner ? 'owner' : 'manager';
+
+        $store = $this->resolveStore($request, $validated['store_id']);
+        TenantContext::set($store);
+
+        $invoice = SaleInvoice::query()
+            ->where('store_id', $store->id)
+            ->with(['items.product', 'items.serializedUnit'])
+            ->find($invoiceId);
+        if ($invoice === null) {
+            abort(404);
+        }
+        if (in_array($invoice->status, ['returned', 'void', 'cancelled'], true)) {
+            return response()->json(['message' => 'Invoice already returned.'], 422);
+        }
+
+        try {
+            $returns = DB::transaction(function () use ($invoice, $store, $remarks, $returnAction, $deletedByName, $deletedByRole): array {
+            // Re-check inside transaction with lock (double-delete guard).
+            $locked = SaleInvoice::query()->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
+            if (in_array($locked->status, ['returned', 'void', 'cancelled'], true)) {
+                throw new InvalidArgumentException('Invoice already returned.');
+            }
+
+            $created = [];
+            foreach ($invoice->items as $item) {
+                $product = $item->product;
+                if ($returnAction === 'add_to_stock') {
+                    if ($product !== null) {
+                        $this->postMovement->execute(
+                            'return_in',
+                            $product,
+                            (int) $item->quantity,
+                            'invoice_return',
+                            $invoice->id,
+                            ['unit_cost' => (string) ($product->purchase_price ?? '0')],
+                        );
+                    }
+                    if ($item->serializedUnit !== null) {
+                        $item->serializedUnit->status = 'in_stock';
+                        $item->serializedUnit->sold_at = null;
+                        $item->serializedUnit->save();
+                    }
+                } elseif ($item->serializedUnit !== null) {
+                    // Kept as return product only: no stock movement,
+                    // unit stays out of sellable stock.
+                    $item->serializedUnit->status = 'returned';
+                    $item->serializedUnit->sold_at = null;
+                    $item->serializedUnit->save();
+                }
+                $created[] = ReturnProduct::query()->create([
+                    'owner_id' => $store->owner_id,
+                    'store_id' => $store->id,
+                    'sale_invoice_id' => $invoice->id,
+                    'invoice_number' => $invoice->invoice_number,
+                    'product_id' => $item->product_id,
+                    'product_name' => $product?->name ?? 'Unknown Product',
+                    'imei' => $item->serializedUnit?->imei ?? $item->serializedUnit?->serial,
+                    'quantity' => (int) $item->quantity,
+                    'amount' => number_format((float) $item->net_amount + (float) $item->vat_amount, 2, '.', ''),
+                    'reason' => $remarks,
+                    'remarks' => $remarks,
+                    'action' => $returnAction,
+                    'deleted_by_name' => $deletedByName,
+                    'deleted_by_role' => $deletedByRole,
+                    'returned_at' => now(),
+                ]);
+            }
+
+            $locked->status = 'returned';
+            $locked->save();
+
+            // Notify the owner (admin) about the return.
+            $productNames = collect($created)->map(fn (ReturnProduct $r): string => $r->product_name.' x'.$r->quantity)->implode(', ');
+            Notification::query()->create([
+                'owner_id' => $store->owner_id,
+                'store_id' => $store->id,
+                'type' => 'invoice_return',
+                'message' => "Invoice {$invoice->invoice_number} deleted by {$deletedByName} ({$deletedByRole}) at {$store->name}: "
+                    .($returnAction === 'add_to_stock' ? 'product returned to stock' : 'product kept in Return Products')
+                    .($productNames !== '' ? " ({$productNames})" : '').". Remarks: {$remarks}",
+                'meta_json' => [
+                    'audience' => 'owner',
+                    'invoice_id' => $invoice->id,
+                    'invoice_number' => $invoice->invoice_number,
+                    'return_action' => $returnAction,
+                    'remarks' => $remarks,
+                    'deleted_by_name' => $deletedByName,
+                    'deleted_by_role' => $deletedByRole,
+                ],
+            ]); 
+
+                return $created;
+            });
         } catch (InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -59,11 +522,314 @@ final class InvoiceController extends Controller
         return response()->json(['data' => [
             'id' => $invoice->id,
             'invoice_number' => $invoice->invoice_number,
+            'status' => 'returned',
+            'return_action' => $returnAction,
+            'remarks' => $remarks,
+            'returned_products' => collect($returns)->map(fn (ReturnProduct $r): array => [
+                'id' => $r->id,
+                'product_name' => $r->product_name,
+                'imei' => $r->imei,
+                'quantity' => (int) $r->quantity,
+                'amount' => $r->amount,
+                'action' => $r->action,
+                'remarks' => $r->remarks,
+            ])->values(), 
+        ]]);
+    }
+
+    public function returnProducts(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'store_id' => ['nullable', 'string'],
+            'period' => ['nullable', 'string', 'in:daily,monthly,yearly'],
+        ]);
+        $period = $validated['period'] ?? null;
+
+        $user = $request->user();
+        $base = ReturnProduct::query();
+
+        if ($user instanceof Owner) {
+            $base->where('owner_id', $user->id);
+            if (! empty($validated['store_id'])) {
+                $store = $this->resolveStore($request, $validated['store_id']);
+                $base->where('store_id', $store->id);
+            }
+        } else {
+            // Manager: only own store.
+            if (! empty($validated['store_id']) && (string) $validated['store_id'] !== (string) $user?->store_id) {
+                abort(403);
+            }
+            $base->where('store_id', $user?->store_id);
+        }
+
+        $rangeFor = static fn (?string $p): ?array => match ($p) {
+            'daily' => [Carbon::today()->startOfDay(), Carbon::today()->endOfDay()],
+            'monthly' => [Carbon::today()->startOfMonth(), Carbon::today()->endOfMonth()],
+            'yearly' => [Carbon::today()->startOfYear(), Carbon::today()->endOfYear()],
+            default => null,
+        };
+        $summarize = static function ($query): array {
+            $row = $query->selectRaw('COALESCE(SUM(quantity),0) as total_count, COALESCE(SUM(amount),0) as total_amount, COUNT(*) as total_rows')->first();
+
+            return [
+                'total_count' => (int) ($row->total_count ?? 0),
+                'total_rows' => (int) ($row->total_rows ?? 0),
+                'total_amount' => number_format((float) ($row->total_amount ?? 0), 2, '.', ''),
+            ];
+        };
+
+        // Summary cards for every period (same store scope as the list).
+        $periods = [];
+        foreach (['daily', 'monthly', 'yearly'] as $p) {
+            [$from, $to] = $rangeFor($p);
+            $periods[$p] = $summarize((clone $base)->whereBetween('returned_at', [$from, $to]));
+        }
+
+        $query = (clone $base)->with('store')->latest('returned_at');
+        if ($period !== null) {
+            [$from, $to] = $rangeFor($period);
+            $query->whereBetween('returned_at', [$from, $to]);
+        }
+
+        $rows = $query->get()->map(fn (ReturnProduct $r): array => [
+            'id' => $r->id,
+            'invoice_number' => $r->invoice_number,
+            'store_id' => $r->store_id,
+            'store_name' => $r->store?->name,
+            'product_name' => $r->product_name,
+            'imei' => $r->imei,
+            'quantity' => (int) $r->quantity,
+            'amount' => $r->amount,
+            'reason' => $r->reason,
+            'remarks' => $r->remarks ?? $r->reason,
+            'action' => $r->action ?? 'add_to_stock',
+            'deleted_by_name' => $r->deleted_by_name,
+            'deleted_by_role' => $r->deleted_by_role,
+            'returned_at' => $r->returned_at,
+        ])->values();
+
+        $summary = $period !== null ? $periods[$period] : $summarize(clone $base);
+
+        return response()->json([
+            'data' => $rows,
+            'summary' => [
+                'period' => $period ?? 'all',
+                ...$summary,
+                'periods' => $periods,
+            ],
+        ]);
+    } 
+
+    /**
+     * Sell Report: daily (each day of anchor month up to anchor),
+     * monthly (each month of anchor year), yearly (each year with sales).
+     * Owner: all stores combined + per-store rows, or one store.
+     * Manager: own store only.
+     */
+    public function sellReport(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'period' => ['nullable', 'string', 'in:daily,monthly,yearly'],
+            'store_id' => ['nullable', 'string'],
+            'date' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+        $period = $validated['period'] ?? 'daily';
+        $anchor = isset($validated['date']) ? Carbon::parse($validated['date']) : Carbon::today();
+        $user = $request->user();
+
+        if ($user instanceof Owner) {
+            $stores = ! empty($validated['store_id'])
+                ? collect([$this->resolveStore($request, $validated['store_id'])])
+                : Store::query()->where('owner_id', $user->id)->orderBy('name')->get();
+        } else {
+            if (! empty($validated['store_id']) && (string) $validated['store_id'] !== (string) $user?->store_id) {
+                abort(403);
+            }
+            $stores = collect([Store::query()->findOrFail($user?->store_id)]);
+        }
+        $storeIds = $stores->pluck('id')->all();
+
+        [$rangeStart, $rangeEnd] = match ($period) {
+            'daily' => [$anchor->copy()->startOfMonth(), $anchor->copy()->endOfDay()],
+            'monthly' => [$anchor->copy()->startOfYear(), $anchor->copy()->endOfYear()],
+            default => [null, null],
+        };
+
+        $invoices = SaleInvoice::query()
+            ->withoutGlobalScope(TenantScope::class)
+            ->whereIn('store_id', $storeIds)
+            ->whereNotIn('status', ['returned', 'void', 'voided', 'cancelled'])
+            ->when($rangeStart !== null, fn ($q) => $q->whereBetween('created_at', [$rangeStart, $rangeEnd]))
+            ->withSum('payments', 'amount')
+            ->with('items')
+            ->orderBy('created_at')
+            ->get();
+
+        $bucketOf = static function (Carbon $date) use ($period): array {
+            return match ($period) {
+                'daily' => [$date->format('Y-m-d'), $date->format('Y-m-d')],
+                'monthly' => [$date->format('Y-m'), $date->format('F Y')],
+                default => [$date->format('Y'), $date->format('Y')],
+            };
+        };
+
+        // Pre-fill buckets so empty days/months still show as zero rows.
+        $buckets = [];
+        if ($period === 'daily') {
+            for ($d = $anchor->copy()->startOfMonth(); $d->lte($anchor); $d->addDay()) {
+                $buckets[$d->format('Y-m-d')] = $d->format('Y-m-d');
+            }
+        } elseif ($period === 'monthly') {
+            for ($m = 1; $m <= 12; $m++) {
+                $d = Carbon::create($anchor->year, $m, 1);
+                $buckets[$d->format('Y-m')] = $d->format('F Y');
+            }
+        }
+
+        $rows = [];
+        foreach ($stores as $store) {
+            foreach ($buckets as $key => $label) {
+                $rows[$store->id.'|'.$key] = [
+                    'label' => $label,
+                    'bucket' => $key,
+                    'store_id' => $store->id,
+                    'store_name' => $store->name,
+                    'invoices' => 0,
+                    'total_sales' => 0.0,
+                    'total_paid' => 0.0,
+                    'total_due' => 0.0,
+                    'total_discount' => 0.0,
+                ];
+            }
+        }
+
+        $summary = ['total_invoices' => 0, 'total_sales' => 0.0, 'total_paid' => 0.0, 'total_due' => 0.0, 'total_discount' => 0.0];
+        $storeNames = $stores->pluck('name', 'id');
+
+        foreach ($invoices as $invoice) {
+            [$key, $label] = $bucketOf(Carbon::parse($invoice->created_at));
+            $rowKey = $invoice->store_id.'|'.$key;
+            $rows[$rowKey] ??= [
+                'label' => $label,
+                'bucket' => $key,
+                'store_id' => $invoice->store_id,
+                'store_name' => $storeNames[$invoice->store_id] ?? null,
+                'invoices' => 0,
+                'total_sales' => 0.0,
+                'total_paid' => 0.0,
+                'total_due' => 0.0,
+                'total_discount' => 0.0,
+            ];
+            $total = (float) $invoice->total_amount;
+            $paid = (float) ($invoice->payments_sum_amount ?? 0);
+            $due = max(0, $total - $paid);
+            $gross = (float) $invoice->items->sum(fn ($item): float => (float) $item->unit_price * (int) $item->quantity);
+            $discount = max(0, $gross - (float) $invoice->net_amount);
+
+            $rows[$rowKey]['invoices']++;
+            $rows[$rowKey]['total_sales'] += $total;
+            $rows[$rowKey]['total_paid'] += $paid;
+            $rows[$rowKey]['total_due'] += $due;
+            $rows[$rowKey]['total_discount'] += $discount;
+
+            $summary['total_invoices']++;
+            $summary['total_sales'] += $total;
+            $summary['total_paid'] += $paid;
+            $summary['total_due'] += $due;
+            $summary['total_discount'] += $discount;
+        }
+
+        $money = static fn (float $v): string => number_format($v, 2, '.', '');
+        $formatRow = static fn (array $row): array => [
+            ...$row,
+            'total_sales' => $money($row['total_sales']),
+            'total_paid' => $money($row['total_paid']),
+            'total_due' => $money($row['total_due']),
+            'total_discount' => $money($row['total_discount']),
+        ];
+
+        $sortedRows = collect($rows)->values()
+            ->sortBy([['bucket', 'asc'], ['store_name', 'asc']])
+            ->map($formatRow)->values();
+
+        return response()->json(['data' => [
+            'period' => $period,
+            'date' => $anchor->format('Y-m-d'),
+            'store_id' => $stores->count() === 1 ? $stores->first()->id : null,
+            'store_name' => $stores->count() === 1 ? $stores->first()->name : 'All Stores',
+            'stores' => $stores->map(fn (Store $s): array => ['id' => $s->id, 'name' => $s->name])->values(),
+            'summary' => [
+                'total_invoices' => $summary['total_invoices'],
+                'total_sales' => $money($summary['total_sales']),
+                'total_paid' => $money($summary['total_paid']),
+                'total_due' => $money($summary['total_due']),
+                'total_discount' => $money($summary['total_discount']),
+            ],
+            'rows' => $sortedRows,
+        ]]);
+    }
+
+    /**
+     * Company branding for invoice payloads: owner branding_json first
+     * (server-side, reaches the customer's phone), fallback store
+     * settings, then owner name. Store name stays separate — invoice
+     * header shows company logo + store name.
+     *
+     * @return array{company_name: ?string, logo_url: ?string, store_name: ?string}
+     */
+    private function brandingFor(?Store $store): array
+    {
+        $owner = $store !== null ? Owner::query()->find($store->owner_id) : null;
+        $branding = $owner !== null && is_array($owner->branding_json) ? $owner->branding_json : [];
+        $storeSettings = $store !== null && is_array($store->settings_json) ? $store->settings_json : [];
+
+        return [
+            'company_name' => $branding['company_name'] ?? $storeSettings['company_name'] ?? $owner?->name,
+            'logo_url' => $branding['logo_url'] ?? $storeSettings['logo_url'] ?? $storeSettings['logo'] ?? null,
+            'store_name' => $store?->name,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function serializeInvoice(SaleInvoice $invoice): array
+    {
+        $paid = (float) $invoice->payments->sum(fn ($payment): float => (float) $payment->amount);
+        $total = (float) $invoice->total_amount;
+        // No discount column: gross = sum(unit_price * qty), discount = gross - net
+        // (CreateInvoice sets net = gross - discount before VAT, both VAT modes).
+        $gross = $invoice->relationLoaded('items')
+            ? (float) $invoice->items->sum(fn ($item): float => (float) $item->unit_price * (int) $item->quantity)
+            : (float) $invoice->net_amount;
+        $discount = max(0, $gross - (float) $invoice->net_amount);
+
+        return [
+            'id' => $invoice->id,
+            'invoice_number' => $invoice->invoice_number,
+            'status' => $invoice->status,
+            'gross_amount' => number_format($gross, 2, '.', ''),
+            'discount_amount' => number_format($discount, 2, '.', ''),
             'net_amount' => $invoice->net_amount,
             'vat_amount' => $invoice->vat_amount,
             'total_amount' => $invoice->total_amount,
-            'status' => $invoice->status,
-        ]], 201);
+            'paid_amount' => number_format($paid, 2, '.', ''),
+            'due_amount' => number_format(max(0, $total - $paid), 2, '.', ''),
+            'customer_name' => $invoice->customer?->name,
+            'customer_number' => $invoice->customer?->mobile,
+            'customer_address' => $invoice->customer?->address,
+            'created_at' => $invoice->created_at,
+        ];
+    }
+
+    private function nullableString(mixed $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        $trimmed = trim((string) $value);
+
+        return $trimmed === '' ? null : $trimmed;
     }
 
     private function resolveStore(Request $request, string $storeId): Store

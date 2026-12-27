@@ -19,10 +19,19 @@ final class NotificationController extends Controller
         $store = $this->resolveStore($request, (string) $request->query('store_id', ''));
         TenantContext::set($store);
 
+        // Audience lives in meta_json: owner notifications (invoice
+        // returns) vs manager notifications (purchase approve/reject).
+        // Legacy rows without an audience stay visible to both.
+        $audience = $request->user() instanceof Owner ? 'owner' : 'manager';
         $notifications = Notification::query()
             ->where('store_id', $store->id)
+            ->where(function ($q) use ($audience): void {
+                $q->whereNull('meta_json->audience')
+                    ->orWhere('meta_json->audience', $audience)
+                    ->orWhere('meta_json->audience', 'both');
+            })
             ->latest()
-            ->paginate(50);
+            ->paginate(50); 
 
         return response()->json(['data' => $notifications->items()]);
     }

@@ -13,7 +13,7 @@ final class StoreLimitReachedException extends Exception
         public readonly int $count,
         public readonly int $limit,
     ) {
-        parent::__construct('upgrade your plan for get extra store');
+        parent::__construct('Please Pay Laverkhata for Another Store');
     }
 
     /**
@@ -23,10 +23,10 @@ final class StoreLimitReachedException extends Exception
     {
         return [
             'code' => 'STORE_LIMIT_REACHED',
-            'message' => 'upgrade your plan for get extra store',
+            'message' => 'Please Pay Laverkhata for Another Store',
             'count' => $this->count,
             'limit' => $this->limit,
-            'contact_number' => PlatformConfig::get('upgrade_contact_number'),
+            'contact_number' => PlatformConfig::get('upgrade_contact_number') ?? '01590015140',
         ];
     }
 }

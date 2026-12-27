@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { api, resolveStoreId } from '../api/client'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 
 interface CategoryItem {
   id: string
@@ -13,6 +14,17 @@ export default function StoreCategories() {
   const [storeId, setStoreId] = useState('')
   const [items, setItems] = useState<CategoryItem[]>([])
   const [name, setName] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [toast, setToast] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEscapeClose(toast !== null, () => setToast(null))
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [toast])
 
   useEffect(() => {
     void (async () => {
@@ -26,13 +38,30 @@ export default function StoreCategories() {
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault()
-    if (!storeId || !name.trim()) return
-    const created = await api<CategoryItem>('/api/v1/categories', {
-      method: 'POST',
-      body: JSON.stringify({ store_id: storeId, name: name.trim() }),
-    })
-    setItems((prev) => [...prev, created])
-    setName('')
+    const categoryName = name.trim()
+    if (!storeId || !categoryName || adding) return
+    try {
+      setAdding(true)
+      setError(null)
+      // API returns { data: { id, name, status } } — unwrap it, otherwise
+      // the new row has no name until a refresh.
+      const res = await api<{ data?: CategoryItem } | CategoryItem>('/api/v1/categories', {
+        method: 'POST',
+        body: JSON.stringify({ store_id: storeId, name: categoryName }),
+      })
+      const created = (res as { data?: CategoryItem }).data ?? (res as CategoryItem)
+      setItems((prev) =>
+        [...prev, { ...created, name: created.name || categoryName, total_quantity: created.total_quantity ?? 0 }].sort(
+          (a, b) => a.name.localeCompare(b.name),
+        ),
+      )
+      setName('')
+      setToast(`Category "${created.name || categoryName}" added successfully.`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add category.')
+    } finally {
+      setAdding(false)
+    }
   }
 
   return (
@@ -41,6 +70,12 @@ export default function StoreCategories() {
         <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">Categories</p>
         <h1 className="mt-1 text-3xl font-bold text-ink-dark">Product Categories</h1>
       </div>
+
+      {error ? (
+        <div className="rounded-xl border border-accent-coral/30 bg-accent-coral/10 px-4 py-3 text-sm text-accent-coral" role="alert">
+          {error}
+        </div>
+      ) : null}
 
       <form onSubmit={(e) => void handleAdd(e)} className="flex gap-3">
         <input
@@ -53,9 +88,10 @@ export default function StoreCategories() {
         />
         <button
           type="submit"
-          className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand"
+          disabled={adding}
+          className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2.5 text-sm font-semibold text-white shadow-brand disabled:opacity-60"
         >
-          + Add Category
+          {adding ? 'Adding…' : '+ Add Category'}
         </button>
       </form>
 
@@ -77,6 +113,15 @@ export default function StoreCategories() {
           </tbody>
         </table>
       </section>
+
+      {toast ? (
+        <div className="fixed bottom-6 right-6 z-[70] flex items-center gap-3 rounded-2xl bg-ink-dark px-5 py-3.5 text-sm font-medium text-white shadow-2xl">
+          <span>{toast}</span>
+          <button type="button" onClick={() => setToast(null)} aria-label="Close" className="text-white/70 hover:text-white">
+            ✕
+          </button>
+        </div>
+      ) : null}
     </div>
   )
 }

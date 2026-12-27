@@ -21,7 +21,7 @@ class OwnerFactory extends Factory
             'name' => fake()->name(),
             'email' => fake()->unique()->safeEmail(),
             'password' => Hash::make('password'),
-            'store_limit' => 1,
+            'store_limit' => 2,
             'must_change_password' => false,
         ];
     }

@@ -111,10 +111,12 @@ final class FinanceController extends Controller
         $store = $this->resolveStore($request, (string) $request->query('store_id', ''));
         TenantContext::set($store);
 
+        // Cash is the invoice default, not a Payment Options entry.
         $accounts = PaymentAccount::query()
             ->where('store_id', $store->id)
             ->where('is_active', true)
-            ->get();
+            ->whereRaw("LOWER(type) != 'cash'")
+            ->get(); 
 
         return response()->json(['data' => $accounts]);
     }
@@ -124,7 +126,9 @@ final class FinanceController extends Controller
         $validated = $request->validate([
             'store_id' => ['required', 'string'],
             'name' => ['required', 'string', 'max:100'],
-            'type' => ['required', 'string', 'in:cash,bank,mobile,card'],
+            'account_no' => ['nullable', 'string', 'max:100'],
+            // Dynamic, user-defined type (e.g. Bank, Mobile Bank, Card).
+            'type' => ['required', 'string', 'max:50'],
             'opening_balance' => ['nullable', 'numeric', 'min:0'],
             'currency' => ['nullable', 'string', 'size:3'],
         ]);
@@ -136,6 +140,7 @@ final class FinanceController extends Controller
             'owner_id' => $store->owner_id,
             'store_id' => $store->id,
             'name' => $validated['name'],
+            'account_no' => $validated['account_no'] ?? null,
             'type' => $validated['type'],
             'opening_balance' => $validated['opening_balance'] ?? '0.00',
             'currency' => $validated['currency'] ?? 'BDT',
@@ -143,6 +148,54 @@ final class FinanceController extends Controller
         ]);
 
         return response()->json(['data' => $this->accountPayload($account)], 201);
+    }
+
+    public function updatePaymentAccount(Request $request, string $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'store_id' => ['required', 'string'],
+            'name' => ['required', 'string', 'max:100'],
+            'account_no' => ['nullable', 'string', 'max:100'],
+            // Dynamic, user-defined type (e.g. Bank, Mobile Bank, Card).
+            'type' => ['required', 'string', 'max:50'],
+        ]);
+
+        $store = $this->resolveOwnedStore($request, $validated['store_id']);
+        TenantContext::set($store);
+
+        $account = PaymentAccount::query()
+            ->where('store_id', $store->id)
+            ->find($id);
+        if ($account === null) {
+            abort(404);
+        }
+
+        $account->update([
+            'name' => $validated['name'],
+            'account_no' => $validated['account_no'] ?? null,
+            'type' => $validated['type'],
+        ]);
+
+        return response()->json(['data' => $this->accountPayload($account->refresh())]);
+    }
+
+    public function destroyPaymentAccount(Request $request, string $id): JsonResponse
+    {
+        $storeId = (string) $request->query('store_id', $request->input('store_id', ''));
+        $store = $this->resolveOwnedStore($request, $storeId);
+        TenantContext::set($store);
+
+        $account = PaymentAccount::query()
+            ->where('store_id', $store->id)
+            ->find($id);
+        if ($account === null) {
+            abort(404);
+        }
+
+        // PaymentAccount has no SoftDeletes — hard delete.
+        $account->delete();
+
+        return response()->json(['status' => 'deleted']);
     }
 
     public function indexCashSessions(Request $request): JsonResponse
@@ -272,6 +325,7 @@ final class FinanceController extends Controller
         return [
             'id' => $account->id,
             'name' => $account->name,
+            'account_no' => $account->account_no,
             'type' => $account->type,
             'opening_balance' => $account->opening_balance,
             'currency' => $account->currency,

@@ -37,8 +37,23 @@ class SaleItem extends TenantModel
         ];
     }
 
+    public function invoice(): BelongsTo
+    {
+        return $this->belongsTo(SaleInvoice::class, 'sale_invoice_id');
+    }
+
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class);
+    }
+
+    public function variant(): BelongsTo
+    {
+        return $this->belongsTo(ProductVariant::class, 'product_variant_id');
+    }
+
+    public function serializedUnit(): BelongsTo
+    {
+        return $this->belongsTo(SerializedUnit::class);
     }
 }

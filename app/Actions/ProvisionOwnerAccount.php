@@ -24,7 +24,7 @@ final class ProvisionOwnerAccount
     /**
      * @return array{owner: Owner, password: string}
      */
-    public function execute(string $email, string $subdomain, int $storeLimit = 1): array
+    public function execute(string $email, string $subdomain, int $storeLimit = 2): array
     {
         $email = strtolower(trim($email));
         $subdomain = $this->normalizeSubdomain($subdomain);

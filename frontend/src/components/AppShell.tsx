@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 
 interface AppShellProps {
   children: ReactNode
@@ -50,6 +51,16 @@ export default function AppShell({ children }: AppShellProps) {
   const [now, setNow] = useState(() => new Date())
   const [mobileOpen, setMobileOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('laverkhata.sidebar.collapsed.v2') !== '0')
+  const [sidebarHover, setSidebarHover] = useState(false)
+  const sidebarExpanded = !collapsed || sidebarHover
+
+  function toggleSidebar() {
+    setCollapsed((value) => {
+      localStorage.setItem('laverkhata.sidebar.collapsed.v2', value ? '0' : '1')
+      return !value
+    })
+  }
   const [branding, setBranding] = useState<StoredBranding>(() => readBranding())
 
   useEffect(() => {
@@ -68,6 +79,9 @@ export default function AppShell({ children }: AppShellProps) {
     const timer = window.setInterval(() => setNow(new Date()), 1000)
     return () => window.clearInterval(timer)
   }, [])
+
+  useEscapeClose(mobileOpen, () => setMobileOpen(false))
+  useEscapeClose(notifOpen, () => setNotifOpen(false))
 
   function handleLogout() {
     localStorage.removeItem('laverkhata.token')
@@ -96,12 +110,72 @@ export default function AppShell({ children }: AppShellProps) {
       ),
     },
     {
+      to: '/stock-purchase',
+      label: 'Stock Purchase',
+      end: false,
+      icon: (
+        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.3 4.6a1 1 0 00.9 1.4H19M9 22a1 1 0 100-2 1 1 0 000 2zm9 0a1 1 0 100-2 1 1 0 000 2z" />
+        </svg>
+      ),
+    },
+    {
+      to: '/distribute',
+      label: 'Distribute',
+      end: false,
+      icon: (
+        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+        </svg>
+      ),
+    },
+    {
       to: '/confirm-purchases',
       label: 'Confirm Store Purchase',
       end: false,
       icon: (
         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+      ),
+    },
+    {
+      to: '/deleted-products',
+      label: 'Deleted Products',
+      end: false,
+      icon: (
+        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+        </svg>
+      ),
+    },
+    {
+      to: '/return-products',
+      label: 'Return Products',
+      end: false,
+      icon: (
+        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
+        </svg>
+      ),
+    },
+    {
+      to: '/sell-report',
+      label: 'Sell Report',
+      end: false,
+      icon: (
+        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M3 3v18h18M8 17v-6m5 6V7m5 10v-9" />
+        </svg>
+      ),
+    },
+    {
+      to: '/supplier-report',
+      label: 'Supplier Report',
+      end: false,
+      icon: (
+        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M9 17a2 2 0 11-4 0 2 2 0 014 0zM19 17a2 2 0 11-4 0 2 2 0 014 0zM13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1" />
         </svg>
       ),
     },
@@ -118,29 +192,31 @@ export default function AppShell({ children }: AppShellProps) {
     },
   ]
 
-  const sidebarContent = (
+  const renderSidebar = (expanded: boolean) => (
     <div className="flex h-full flex-col justify-between p-4">
       <div>
-        <div className="flex items-center gap-3 px-3 py-3 mb-6 rounded-2xl bg-white/60 border border-white/80 shadow-sm">
+        <div className={expanded ? 'flex items-center gap-3 px-3 py-3 mb-6 rounded-2xl bg-white/60 border border-white/80 shadow-sm' : 'mx-auto mb-6 flex h-12 w-12 items-center justify-center overflow-hidden rounded-2xl bg-white/60 border border-white/80 shadow-sm'} title={branding.storeName?.trim() || 'Laverkhata'}>
           {branding.logoPreview ? (
             <img
               src={branding.logoPreview}
               alt={branding.storeName || 'Shop Logo'}
-              className="h-10 w-10 rounded-xl object-cover shadow-brand border border-white"
+              className={expanded ? 'h-10 w-10 shrink-0 rounded-xl object-cover shadow-brand border border-white' : 'h-full w-full object-contain p-1'}
             />
           ) : (
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#1689D8] to-[#0B4F8A] text-white shadow-brand">
+            <div className={expanded ? 'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#1689D8] to-[#0B4F8A] text-white shadow-brand' : 'flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1689D8] to-[#0B4F8A] text-white'}>
               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
               </svg>
             </div>
           )}
-          <div className="min-w-0">
-            <p className="truncate text-base font-bold tracking-tight text-ink-dark">
-              {branding.storeName?.trim() || 'Laverkhata'}
-            </p>
-            <p className="text-[11px] font-medium text-brand-primary">Owner Portal</p>
-          </div>
+          {expanded ? (
+            <div className="min-w-0">
+              <p className="truncate text-base font-bold tracking-tight text-ink-dark">
+                {branding.storeName?.trim() || 'Laverkhata'}
+              </p>
+              <p className="text-[11px] font-medium text-brand-primary">Owner Portal</p>
+            </div>
+          ) : null}
         </div>
 
         <nav className="space-y-1.5" aria-label="Sidebar Navigation">
@@ -150,17 +226,18 @@ export default function AppShell({ children }: AppShellProps) {
               to={item.to}
               end={item.end}
               onClick={() => setMobileOpen(false)}
+              title={item.label}
               className={({ isActive }) =>
                 [
-                  'flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all',
+                  `flex items-center gap-3 rounded-xl py-2.5 text-base font-bold transition-all ${expanded ? 'px-3.5' : 'justify-center px-2'}`, 
                   isActive
                     ? 'bg-gradient-to-r from-[#1689D8] to-[#52B6F2] text-white shadow-brand'
                     : 'text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep',
                 ].join(' ')
               }
             >
-              {item.icon}
-              <span>{item.label}</span>
+              <span className="shrink-0">{item.icon}</span>
+              {expanded ? <span className="whitespace-nowrap">{item.label}</span> : null}
             </NavLink>
           ))}
         </nav>
@@ -169,12 +246,13 @@ export default function AppShell({ children }: AppShellProps) {
       <button
         type="button"
         onClick={handleLogout}
-        className="flex w-full items-center gap-3 rounded-xl border border-white/70 bg-white/60 px-3.5 py-2.5 text-sm font-semibold text-accent-coral transition-all hover:bg-accent-coral hover:text-white"
+        title="Logout"
+        className={`flex w-full items-center gap-3 rounded-xl border border-white/70 bg-white/60 py-2.5 text-sm font-semibold text-accent-coral transition-all hover:bg-accent-coral hover:text-white ${expanded ? 'px-3.5' : 'justify-center px-2'}`}
       >
-        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg className="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
         </svg>
-        <span>Logout</span>
+        {expanded ? <span>Logout</span> : null}
       </button>
     </div>
   )
@@ -190,8 +268,12 @@ export default function AppShell({ children }: AppShellProps) {
 
       <div className="relative z-10 flex min-h-screen">
         {/* Desktop Sidebar */}
-        <aside className="hidden lg:block w-64 shrink-0 border-r border-white/70 bg-white/55 backdrop-blur-xl shadow-[0_8px_32px_rgba(22,137,216,0.08)]">
-          <div className="sticky top-0 h-screen">{sidebarContent}</div>
+        <aside
+          onMouseEnter={() => setSidebarHover(true)}
+          onMouseLeave={() => setSidebarHover(false)}
+          className={`hidden lg:block shrink-0 overflow-hidden border-r border-white/70 bg-white/55 backdrop-blur-xl shadow-[0_8px_32px_rgba(22,137,216,0.08)] transition-all duration-300 ${sidebarExpanded ? 'w-64' : 'w-20'}`}
+        >
+          <div className="sticky top-0 h-screen">{renderSidebar(sidebarExpanded)}</div>
         </aside>
 
         {/* Mobile Sidebar Drawer */}
@@ -202,7 +284,7 @@ export default function AppShell({ children }: AppShellProps) {
               onClick={() => setMobileOpen(false)}
             />
             <aside className="relative z-10 w-64 border-r border-white/70 bg-white/85 backdrop-blur-xl shadow-2xl">
-              {sidebarContent}
+              {renderSidebar(true)}
             </aside>
           </div>
         ) : null}
@@ -213,6 +295,17 @@ export default function AppShell({ children }: AppShellProps) {
           <header className="sticky top-0 z-30 border-b border-white/70 bg-white/55 backdrop-blur-xl px-4 sm:px-8 py-3.5 shadow-[0_4px_20px_rgba(22,137,216,0.06)]">
             <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
               <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={toggleSidebar}
+                  className="hidden lg:inline-flex items-center justify-center rounded-xl border border-white/80 bg-white/70 p-2 text-ink-dark hover:bg-white"
+                  aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                  title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                >
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+                  </svg>
+                </button>
                 <button
                   type="button"
                   onClick={() => setMobileOpen(true)}
@@ -264,13 +357,22 @@ export default function AppShell({ children }: AppShellProps) {
                   </div>
                 </div>
 
-                {/* Owner Profile Picture Circle */}
-                <div
-                  className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-[#1689D8] to-[#0B4F8A] text-sm font-bold text-white shadow-brand"
-                  title={branding.ownerName?.trim() || 'Owner Profile'}
-                >
-                  {getInitials(branding.ownerName)}
-                </div>
+                {/* Company Logo Circle */}
+                {branding.logoPreview ? (
+                  <img
+                    src={branding.logoPreview}
+                    alt={branding.storeName?.trim() || 'Company Logo'}
+                    title={branding.storeName?.trim() || 'Company Logo'}
+                    className="h-10 w-10 rounded-full border-2 border-white object-cover shadow-brand"
+                  />
+                ) : (
+                  <div
+                    className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-[#1689D8] to-[#0B4F8A] text-sm font-bold text-white shadow-brand"
+                    title={branding.ownerName?.trim() || 'Owner Profile'}
+                  >
+                    {getInitials(branding.ownerName)}
+                  </div>
+                )}
               </div>
             </div>
           </header>

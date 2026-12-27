@@ -1,8 +1,46 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 
 interface StorePOSLayoutProps {
   children: ReactNode
+}
+
+interface StoredBranding {
+  ownerName?: string
+  storeName?: string
+  logoPreview?: string | null
+}
+
+function readBranding(): StoredBranding {
+  try {
+    const raw = localStorage.getItem('laverkhata.settings')
+    return raw ? (JSON.parse(raw) as StoredBranding) : {}
+  } catch {
+    return {}
+  }
+}
+
+const NAV_ICON_PATHS: Record<string, string> = {
+  Dashboard: 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6',
+  Contacts: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z',
+  Products: 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4',
+  Categories: 'M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z',
+  Brands: 'M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-5 5a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z',
+  Warranties: 'M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z',
+  'Stock Purchase': 'M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.3 4.6a1 1 0 00.9 1.4H19M9 22a1 1 0 100-2 1 1 0 000 2zm9 0a1 1 0 100-2 1 1 0 000 2z',
+  'Payment Options': 'M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z',
+  Invoice: 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z',
+  'Return Products': 'M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6',
+  'Sell Report': 'M3 3v18h18M8 17v-6m5 6V7m5 10v-9',
+}
+
+function NavIcon({ label }: { label: string }) {
+  return (
+    <svg className="h-5 w-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d={NAV_ICON_PATHS[label] || NAV_ICON_PATHS.Products} />
+    </svg>
+  )
 }
 
 function formatTime(date: Date) {
@@ -23,10 +61,31 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
   const [contactsOpen, setContactsOpen] = useState(true)
+  const [branding, setBranding] = useState<StoredBranding>(() => readBranding())
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('laverkhata.sidebar.collapsed.v2') !== '0')
+  const [sidebarHover, setSidebarHover] = useState(false)
+  const sidebarExpanded = !collapsed || sidebarHover
+
+  function toggleSidebar() {
+    setCollapsed((value) => {
+      localStorage.setItem('laverkhata.sidebar.collapsed.v2', value ? '0' : '1')
+      return !value
+    })
+  }
+
+  useEscapeClose(mobileOpen, () => setMobileOpen(false))
+  useEscapeClose(notifOpen, () => setNotifOpen(false))
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000)
-    return () => window.clearInterval(timer)
+    const syncBranding = () => setBranding(readBranding())
+    window.addEventListener('laverkhata:settings-updated', syncBranding)
+    window.addEventListener('storage', syncBranding)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('laverkhata:settings-updated', syncBranding)
+      window.removeEventListener('storage', syncBranding)
+    }
   }, [])
 
   function handleLogout() {
@@ -49,53 +108,77 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
     { to: `${base}/purchases`, label: 'Stock Purchase' },
     { to: `${base}/payments`, label: 'Payment Options' },
     { to: `${base}/invoices`, label: 'Invoice' },
+    { to: `${base}/return-products`, label: 'Return Products' },
+    { to: `${base}/sell-report`, label: 'Sell Report' },
   ]
 
-  const sidebarContent = (
+  const renderSidebar = (expanded: boolean) => (
     <div className="flex h-full flex-col justify-between p-4">
       <div>
-        <div className="flex items-center gap-3 px-3 py-3 mb-5 rounded-2xl bg-white/60 border border-white/80 shadow-sm">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#1689D8] to-[#0B4F8A] text-white font-bold shadow-brand">
-            {(storeSlug || 'S').slice(0, 2).toUpperCase()}
-          </div>
-          <div className="min-w-0">
-            <p className="truncate text-base font-bold text-ink-dark capitalize">{storeSlug || 'Store'}</p>
-            <p className="text-[11px] font-medium text-brand-primary">Store POS</p>
-          </div>
+        <div className={expanded ? 'flex items-center gap-3 px-3 py-3 mb-5 rounded-2xl bg-white/60 border border-white/80 shadow-sm' : 'mx-auto mb-5 flex h-12 w-12 items-center justify-center overflow-hidden rounded-2xl bg-white/60 border border-white/80 shadow-sm'} title={branding.storeName?.trim() || storeSlug || 'Store'}>
+          {branding.logoPreview ? (
+            <img src={branding.logoPreview} alt={branding.storeName?.trim() || 'Company Logo'} className={expanded ? 'h-10 w-10 shrink-0 rounded-xl border border-white object-cover shadow-brand' : 'h-full w-full object-contain p-1'} />
+          ) : (
+            <div className={expanded ? 'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#1689D8] to-[#0B4F8A] text-white font-bold shadow-brand' : 'flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1689D8] to-[#0B4F8A] text-white font-bold'}>
+              {(storeSlug || 'S').slice(0, 2).toUpperCase()}
+            </div>
+          )}
+          {expanded ? (
+            <div className="min-w-0">
+              <p className="truncate text-base font-bold text-ink-dark capitalize">{branding.storeName?.trim() || storeSlug || 'Store'}</p>
+              <p className="text-[11px] font-medium text-brand-primary">Store POS</p>
+            </div>
+          ) : null}
         </div>
 
-        <nav className="space-y-1" aria-label="Store POS Navigation">
+        <nav className="space-y-1.5" aria-label="Store POS Navigation">
           <NavLink
             to={`${base}/dashboard`}
             onClick={() => setMobileOpen(false)}
+            title="Dashboard"
             className={({ isActive }) =>
               [
-                'flex items-center rounded-xl px-3.5 py-2 text-sm font-medium transition-all',
+                `flex items-center gap-3 rounded-xl py-2.5 text-base font-bold transition-all ${expanded ? 'px-3.5' : 'justify-center px-2'}`,
                 isActive
                   ? 'bg-gradient-to-r from-[#1689D8] to-[#52B6F2] text-white shadow-brand'
                   : 'text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep',
               ].join(' ')
             }
           >
-            Dashboard
+            <NavIcon label="Dashboard" />
+            {expanded ? <span className="whitespace-nowrap">Dashboard</span> : null}
           </NavLink>
 
           <div>
             <button
               type="button"
               onClick={() => setContactsOpen((o) => !o)}
-              className="flex w-full items-center justify-between rounded-xl px-3.5 py-2 text-sm font-medium text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep transition-all"
+              title="Contacts"
+              className={`flex w-full items-center rounded-xl py-2.5 text-base font-bold text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep transition-all ${expanded ? 'justify-between px-3.5' : 'justify-center px-2'}`}
             >
-              <span>Contacts</span>
-              <span className="text-xs">{contactsOpen ? '▾' : '▸'}</span>
+              <span className="flex items-center gap-3">
+                <NavIcon label="Contacts" />
+                {expanded ? <span className="whitespace-nowrap">Contacts</span> : null}
+              </span>
+              {expanded ? (
+              <svg
+                className={`h-5 w-5 shrink-0 transition-transform ${contactsOpen ? 'rotate-180' : ''}`}
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" />
+              </svg>
+              ) : null}
             </button>
-            {contactsOpen ? (
+            {expanded && contactsOpen ? (
               <div className="ml-4 mt-1 space-y-1 border-l border-brand-primary/20 pl-2.5">
                 <NavLink
                   to={`${base}/contacts?tab=customers`}
                   onClick={() => setMobileOpen(false)}
                   className={[
-                    'block rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
+                    'block rounded-lg px-3 py-2 text-sm font-bold transition-all',
                     isContactsPage && currentTab === 'customers'
                       ? 'bg-gradient-to-r from-[#1689D8] to-[#52B6F2] text-white shadow-brand'
                       : 'text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep',
@@ -103,20 +186,18 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
                 >
                   Customer List
                 </NavLink>
-                {localStorage.getItem('laverkhata.role') !== 'manager' ? (
-                  <NavLink
-                    to={`${base}/contacts?tab=add`}
-                    onClick={() => setMobileOpen(false)}
-                    className={[
-                      'block rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
-                      isContactsPage && currentTab !== 'customers'
-                        ? 'bg-gradient-to-r from-[#1689D8] to-[#52B6F2] text-white shadow-brand'
-                        : 'text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep',
-                    ].join(' ')}
-                  >
-                    Suppliers
-                  </NavLink>
-                ) : null}
+                <NavLink
+                  to={`${base}/contacts?tab=add`}
+                  onClick={() => setMobileOpen(false)}
+                  className={[
+                    'block rounded-lg px-3 py-2 text-sm font-bold transition-all',
+                    isContactsPage && currentTab !== 'customers'
+                      ? 'bg-gradient-to-r from-[#1689D8] to-[#52B6F2] text-white shadow-brand'
+                      : 'text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep',
+                  ].join(' ')}
+                >
+                  Suppliers
+                </NavLink>
               </div>
             ) : null}
           </div>
@@ -126,16 +207,18 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
               key={item.to}
               to={item.to}
               onClick={() => setMobileOpen(false)}
+              title={item.label}
               className={({ isActive }) =>
                 [
-                  'flex items-center rounded-xl px-3.5 py-2 text-sm font-medium transition-all',
+                  `flex items-center gap-3 rounded-xl py-2.5 text-base font-bold transition-all ${expanded ? 'px-3.5' : 'justify-center px-2'}`,
                   isActive
                     ? 'bg-gradient-to-r from-[#1689D8] to-[#52B6F2] text-white shadow-brand'
                     : 'text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep',
                 ].join(' ')
               }
             >
-              {item.label}
+              <NavIcon label={item.label} />
+              {expanded ? <span className="whitespace-nowrap">{item.label}</span> : null}
             </NavLink>
           ))}
         </nav>
@@ -145,17 +228,23 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
         {localStorage.getItem('laverkhata.role') !== 'manager' ? (
           <NavLink
             to="/"
-            className="flex w-full items-center justify-center rounded-xl border border-white/80 bg-white/70 px-3.5 py-2 text-xs font-semibold text-brand-deep hover:bg-white transition"
+            title="Owner Dashboard"
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/80 bg-white/70 px-3.5 py-2.5 text-sm font-bold text-brand-deep hover:bg-white transition"
           >
-            ← Owner Dashboard
+            <span aria-hidden="true">←</span>
+            {expanded ? <span className="whitespace-nowrap">Owner Dashboard</span> : null}
           </NavLink>
         ) : null}
         <button
           type="button"
           onClick={handleLogout}
-          className="flex w-full items-center justify-center rounded-xl border border-white/70 bg-white/60 px-3.5 py-2 text-sm font-semibold text-accent-coral transition-all hover:bg-accent-coral hover:text-white"
+          title="Logout"
+          className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/70 bg-white/60 px-3.5 py-2.5 text-base font-bold text-accent-coral transition-all hover:bg-accent-coral hover:text-white"
         >
-          Logout
+          <svg className="h-5 w-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+          </svg>
+          {expanded ? <span>Logout</span> : null}
         </button>
       </div>
     </div>
@@ -164,15 +253,19 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
   return (
     <div className="relative min-h-screen bg-gradient-to-br from-[#eaf4fc] via-[#f4f9ff] to-[#dcecfb] text-ink-dark">
       <div className="relative z-10 flex min-h-screen">
-        <aside className="hidden lg:block w-64 shrink-0 border-r border-white/70 bg-white/55 backdrop-blur-xl shadow-[0_8px_32px_rgba(22,137,216,0.08)]">
-          <div className="sticky top-0 h-screen overflow-y-auto">{sidebarContent}</div>
+        <aside
+          onMouseEnter={() => setSidebarHover(true)}
+          onMouseLeave={() => setSidebarHover(false)}
+          className={`hidden lg:block shrink-0 overflow-hidden border-r border-white/70 bg-white/55 backdrop-blur-xl shadow-[0_8px_32px_rgba(22,137,216,0.08)] transition-all duration-300 ${sidebarExpanded ? 'w-64' : 'w-20'}`}
+        >
+          <div className="sticky top-0 h-screen overflow-y-auto">{renderSidebar(sidebarExpanded)}</div>
         </aside>
 
         {mobileOpen ? (
           <div className="fixed inset-0 z-50 flex lg:hidden">
             <div className="fixed inset-0 bg-ink-dark/30 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
             <aside className="relative z-10 w-64 border-r border-white/70 bg-white/85 backdrop-blur-xl shadow-2xl">
-              {sidebarContent}
+              {renderSidebar(true)}
             </aside>
           </div>
         ) : null}
@@ -181,6 +274,17 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
           <header className="sticky top-0 z-30 border-b border-white/70 bg-white/55 backdrop-blur-xl px-4 sm:px-8 py-3.5">
             <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
               <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={toggleSidebar}
+                  className="hidden lg:inline-flex items-center justify-center rounded-xl border border-white/80 bg-white/70 p-2 text-ink-dark hover:bg-white"
+                  aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                  title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                >
+                  <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+                  </svg>
+                </button>
                 <button
                   type="button"
                   onClick={() => setMobileOpen(true)}
@@ -221,6 +325,22 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
                     <p className="text-[11px] font-medium text-text-muted leading-tight">{formatDate(now)}</p>
                   </div>
                 </div>
+
+                {branding.logoPreview ? (
+                  <img
+                    src={branding.logoPreview}
+                    alt={branding.storeName?.trim() || 'Company Logo'}
+                    title={branding.storeName?.trim() || 'Company Logo'}
+                    className="h-10 w-10 rounded-full border-2 border-white object-cover shadow-brand"
+                  />
+                ) : (
+                  <div
+                    className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-[#1689D8] to-[#0B4F8A] text-sm font-bold text-white shadow-brand"
+                    title={branding.storeName?.trim() || storeSlug || 'Store'}
+                  >
+                    {(storeSlug || 'S').slice(0, 2).toUpperCase()}
+                  </div>
+                )}
               </div>
             </div>
           </header>

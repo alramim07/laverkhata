@@ -17,6 +17,7 @@ class PaymentAccount extends Model
         'owner_id',
         'store_id',
         'name',
+        'account_no',
         'type',
         'opening_balance',
         'currency',

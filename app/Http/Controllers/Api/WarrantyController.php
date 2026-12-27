@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Owner;
+use App\Models\SaleItem;
 use App\Models\SerializedUnit;
 use App\Models\Store;
 use App\Models\Warranty;
@@ -75,6 +76,105 @@ final class WarrantyController extends Controller
             ->paginate(50);
 
         return response()->json(['data' => $claims->items()]);
+    }
+
+    public function warranties(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'store_id' => ['required', 'string'],
+            'search' => ['nullable', 'string', 'max:255'],
+            'status' => ['nullable', 'string', 'in:available,unavailable,Available,Unavailable'],
+        ]);
+
+        $store = $this->resolveStore($request, $validated['store_id']);
+        TenantContext::set($store);
+
+        $today = now()->toDateString();
+        $search = trim((string) ($validated['search'] ?? ''));
+        $status = isset($validated['status']) ? strtolower((string) $validated['status']) : null;
+
+        $query = SaleItem::query()
+            ->where('store_id', $store->id)
+            ->whereNotNull('warranty_end_date')
+            ->with(['product', 'serializedUnit', 'invoice.customer'])
+            ->latest('created_at');
+
+        if ($search !== '') {
+            $like = '%'.$search.'%';
+            $query->where(function ($q) use ($like): void {
+                $q->whereHas('invoice', function ($invoiceQuery) use ($like): void {
+                    $invoiceQuery->where('invoice_number', 'like', $like);
+                })
+                    ->orWhereHas('product', function ($productQuery) use ($like): void {
+                        $productQuery->where('name', 'like', $like);
+                    })
+                    ->orWhereHas('serializedUnit', function ($unitQuery) use ($like): void {
+                        $unitQuery->where('imei', 'like', $like)
+                            ->orWhere('serial', 'like', $like);
+                    })
+                    ->orWhereHas('invoice.customer', function ($customerQuery) use ($like): void {
+                        $customerQuery->where('name', 'like', $like)
+                            ->orWhere('mobile', 'like', $like);
+                    });
+            });
+        }
+
+        if ($status === 'available') {
+            $query->whereDate('warranty_end_date', '>=', $today);
+        } elseif ($status === 'unavailable') {
+            $query->whereDate('warranty_end_date', '<', $today);
+        }
+
+        $items = $query->get();
+
+        $warrantiesByKey = Warranty::query()
+            ->where('store_id', $store->id)
+            ->get()
+            ->keyBy(fn (Warranty $warranty): string => (string) $warranty->sale_invoice_id.'|'.(string) ($warranty->serialized_unit_id ?? ''));
+
+        $data = $items->map(function (SaleItem $item) use ($warrantiesByKey, $today): array {
+            $invoice = $item->invoice;
+            $customer = $invoice?->customer;
+            $unit = $item->serializedUnit;
+            $warranty = $item->serialized_unit_id !== null
+                ? $warrantiesByKey->get((string) $item->sale_invoice_id.'|'.(string) $item->serialized_unit_id)
+                : null;
+
+            $startDate = $item->warranty_start_date;
+            $endDate = $item->warranty_end_date;
+            $endDateString = $endDate !== null ? $endDate->format('Y-m-d') : null;
+            $available = $endDateString !== null && $endDateString >= $today;
+
+            $months = $warranty?->months;
+            if ($months === null && $startDate !== null && $endDate !== null) {
+                $months = (int) $startDate->diffInMonths($endDate);
+            }
+
+            return [
+                'id' => $item->id,
+                'warranty_id' => $warranty?->id,
+                'product_name' => $item->product?->name,
+                'imei' => $unit?->imei ?: $unit?->serial,
+                'serial' => $unit?->serial,
+                'customer_name' => $customer?->name,
+                'customer_mobile' => $customer?->mobile,
+                'invoice_number' => $invoice?->invoice_number,
+                'receipt_no' => $invoice?->invoice_number,
+                'sale_invoice_id' => $item->sale_invoice_id,
+                'store_id' => $item->store_id,
+                'sale_date' => $invoice?->created_at?->format('Y-m-d') ?? $item->created_at?->format('Y-m-d'),
+                'warranty_start_date' => $startDate !== null ? $startDate->format('Y-m-d') : null,
+                'warranty_end_date' => $endDateString,
+                'warranty_months' => $months !== null ? (int) $months : null,
+                'warranty_status' => $warranty?->status,
+                'claim_status' => $warranty?->status,
+                'status' => $available ? 'Available' : 'Unavailable',
+                'status_key' => $available ? 'available' : 'unavailable',
+                'quantity' => (int) $item->quantity,
+            ];
+        })->values();
+
+        return response()->json(['data' => $data]);
     }
 
     private function resolveStore(Request $request, string $storeId): Store

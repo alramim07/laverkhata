@@ -53,7 +53,8 @@ final class StoreDashboardController extends Controller
         $lowStock = Product::query()
             ->where('products.store_id', $store->id)
             ->whereHas('stockBalance', function ($q) {
-                $q->whereRaw('CAST(stock_balances.quantity_on_hand AS DECIMAL(10,4)) <= products.low_stock_threshold');
+                // Threshold 0 means unset: alert at 5 or below.
+                $q->whereRaw('CAST(stock_balances.quantity_on_hand AS DECIMAL(10,4)) <= CASE WHEN products.low_stock_threshold > 0 THEN products.low_stock_threshold ELSE 5 END');
             })
             ->with('stockBalance')
             ->join('stock_balances', 'products.id', '=', 'stock_balances.product_id')
@@ -101,7 +102,111 @@ final class StoreDashboardController extends Controller
             $data['gross_margin'] = $this->calculateGrossMargin($store);
         }
 
-        return response()->json(['data' => $data]);
+        // Shape the dashboard pages (store + owner report section) consume.
+        $report = [
+            'store' => ['id' => $store->id, 'name' => $store->name, 'slug' => $store->slug],
+            'this_month' => [
+                'total_sales' => number_format((float) $salesMonth, 2, '.', ''),
+                'net_profit' => $isOwner ? number_format((float) $this->calculateNetProfit($store), 2, '.', '') : '0.00',
+                'invoice_due' => number_format($this->invoiceDue($store, $monthStart), 2, '.', ''),
+                'total_sell_return' => number_format((float) \App\Models\SaleReturn::query()
+                    ->where('store_id', $store->id)
+                    ->where('created_at', '>=', $monthStart)
+                    ->sum('refund_amount'), 2, '.', ''),
+            ],
+            'this_year' => [
+                'invoice_due' => number_format($this->invoiceDue($store, $yearStart), 2, '.', ''),
+                'total_purchase' => number_format($this->purchaseTotal($store, $yearStart), 2, '.', ''),
+                'purchase_due' => '0.00',
+                'total_purchase_return' => '0.00',
+                'expense' => number_format((float) \App\Models\Expense::query()
+                    ->where('store_id', $store->id)
+                    ->where('status', 'approved')
+                    ->where('created_at', '>=', $yearStart)
+                    ->sum('amount'), 2, '.', ''),
+            ],
+            'sales_last_30_days' => collect($charts['daily_sales_last_30_days'])
+                ->map(static fn (array $row): array => [
+                    'label' => \Illuminate\Support\Carbon::parse($row['date'])->format('d M'),
+                    'total' => (float) $row['total'],
+                ])->values()->all(),
+            'sales_current_year' => $this->currentYearSalesChart($store),
+            'brand_sales_30_days' => $this->brandSalesChart($store, now()->subDays(29)->startOfDay()),
+            'brand_sales_year' => $this->brandSalesChart($store, $yearStart),
+            'low_stock_alerts' => $lowStock->map(static fn (array $row): array => [
+                'id' => $row['id'],
+                'name' => $row['name'],
+                'sku' => null,
+                'stock' => (int) (float) $row['quantity_on_hand'],
+            ])->values()->all(),
+        ];
+
+        return response()->json(array_merge($report, ['data' => $data]));
+    }
+
+    private function currentYearSalesChart(Store $store): array
+    {
+        $data = [];
+        for ($month = 1; $month <= 12; $month++) {
+            $date = now()->startOfYear()->addMonths($month - 1);
+            $total = SaleInvoice::query()
+                ->where('store_id', $store->id)
+                ->where('created_at', '>=', $date)
+                ->where('created_at', '<', $date->copy()->addMonth())
+                ->sum('total_amount');
+            $data[] = ['label' => $date->format('M'), 'total' => (float) $total];
+        }
+
+        return $data;
+    }
+
+    private function brandSalesChart(Store $store, \Illuminate\Support\Carbon $from): array
+    {
+        return DB::table('sale_items')
+            ->join('products', 'sale_items.product_id', '=', 'products.id')
+            ->leftJoin('brands', 'products.brand_id', '=', 'brands.id')
+            ->where('sale_items.store_id', $store->id)
+            ->where('sale_items.created_at', '>=', $from)
+            ->select(DB::raw("COALESCE(brands.name, 'No Brand') as brand"), DB::raw('SUM(sale_items.net_amount) as total'))
+            ->groupBy('brand')
+            ->orderByDesc('total')
+            ->limit(10)
+            ->get()
+            ->map(static fn ($row): array => ['brand' => $row->brand, 'total' => (float) $row->total])
+            ->toArray();
+    }
+
+    private function invoiceDue(Store $store, \Illuminate\Support\Carbon $from): float
+    {
+        $invoiced = (float) SaleInvoice::query()
+            ->where('store_id', $store->id)
+            ->where('created_at', '>=', $from)
+            ->sum('total_amount');
+        $paid = (float) DB::table('sales_payments')
+            ->where('store_id', $store->id)
+            ->where('created_at', '>=', $from)
+            ->sum('amount');
+
+        return max(0, $invoiced - $paid);
+    }
+
+    private function purchaseTotal(Store $store, \Illuminate\Support\Carbon $from): float
+    {
+        $total = 0.0;
+        $purchases = \App\Models\Purchase::query()
+            ->where('store_id', $store->id)
+            ->whereIn('status', ['approved_awaiting_receipt', 'partially_received', 'received_awaiting_final_confirmation', 'finalized'])
+            ->where('created_at', '>=', $from)
+            ->get(['items_json']);
+        foreach ($purchases as $purchase) {
+            foreach (is_array($purchase->items_json) ? $purchase->items_json : [] as $item) {
+                if (is_array($item) && is_numeric($item['cost'] ?? null)) {
+                    $total += (float) $item['cost'] * max(1, (int) ($item['qty'] ?? 1));
+                }
+            }
+        }
+
+        return $total;
     }
 
     private function resolveStore(Request $request, string $storeId): Store

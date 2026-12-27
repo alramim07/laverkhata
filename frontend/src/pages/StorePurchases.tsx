@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { api, resolveStoreId } from '../api/client'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 
 interface PurchaseItem {
   id: string
   invoice_no?: string
   supplier_name?: string
   status?: string
+  rejection_reason?: string | null
   total_cost?: string | number
   expected_quantity?: number
   created_at?: string
@@ -24,6 +26,27 @@ interface DraftRow {
   qty: number
   cost: string
   sale: string
+}
+
+// Backend purchase statuses (PurchaseState enum). A confirmed invoice is
+// 'approved_awaiting_receipt' (then partially_received /
+// received_awaiting_final_confirmation / finalized) — never plain 'approved'.
+const CONFIRMED_STATUSES = [
+  'approved',
+  'approved_awaiting_receipt',
+  'partially_received',
+  'received_awaiting_final_confirmation',
+  'finalized',
+]
+
+function isConfirmed(p: PurchaseItem): boolean {
+  return CONFIRMED_STATUSES.includes(p.status ?? '')
+}
+
+function statusLabel(p: PurchaseItem): string {
+  if (p.status === 'rejected') return 'rejected'
+  if (isConfirmed(p)) return 'approved'
+  return 'pending'
 }
 
 export default function StorePurchases() {
@@ -65,14 +88,8 @@ export default function StorePurchases() {
     return () => document.removeEventListener('mousedown', onMouseDown)
   }, [supplierDropdownOpen])
 
-  useEffect(() => {
-    if (!viewPurchase) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setViewPurchase(null)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [viewPurchase])
+  useEscapeClose(viewPurchase !== null, () => setViewPurchase(null))
+  useEscapeClose(supplierDropdownOpen, () => setSupplierDropdownOpen(false))
 
   useEffect(() => {
     if (searchParams.get('tab') === 'confirm') {
@@ -411,18 +428,37 @@ export default function StorePurchases() {
               <tr>
                 <th className="pb-2 pr-4">Invoice No</th>
                 <th className="pb-2 pr-4">Status</th>
+                {tab !== 'confirm' ? <th className="pb-2 pr-4">Remarks</th> : null}
                 <th className="pb-2 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-silver-muted/40">
+              {purchases.filter((p) => (tab === 'confirm' ? isConfirmed(p) : !isConfirmed(p))).length === 0 ? (
+                <tr>
+                  <td colSpan={tab === 'confirm' ? 3 : 4} className="py-6 text-center text-text-muted">
+                    {tab === 'confirm' ? 'No confirmed purchases yet.' : 'No pending or rejected purchases.'}
+                  </td>
+                </tr>
+              ) : null}
               {purchases
-                .filter((p) => (tab === 'confirm' ? p.status === 'approved' : p.status !== 'approved'))
+                .filter((p) => (tab === 'confirm' ? isConfirmed(p) : !isConfirmed(p)))
                 .map((p) => (
                   <tr key={p.id}>
                     <td className="py-2.5 pr-4 font-medium text-ink-dark">{p.invoice_no || p.id}</td>
                     <td className="py-2.5 pr-4 text-brand-deep font-semibold capitalize">
-                      {p.status === 'approved' ? 'approved' : p.status === 'rejected' ? 'rejected' : 'pending'}
+                      {statusLabel(p)}
                     </td>
+                    {tab !== 'confirm' ? (
+                      <td className="py-2.5 pr-4 text-text-muted">
+                        {p.rejection_reason ? (
+                          <span className="block max-w-xs truncate" title={p.rejection_reason}>
+                            {p.rejection_reason}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                    ) : null}
                     <td className="py-2.5 text-right">
                       <button
                         type="button"
@@ -450,8 +486,13 @@ export default function StorePurchases() {
                 <p className="text-xs text-text-muted">
                   Supplier: {viewPurchase.supplier_name || '—'} | Status:{' '}
                   <span className="capitalize font-semibold text-brand-deep">
-                    {viewPurchase.status === 'approved' ? 'approved' : viewPurchase.status === 'rejected' ? 'rejected' : 'pending'}
+                    {statusLabel(viewPurchase)}
                   </span>
+                  {viewPurchase.rejection_reason ? (
+                    <>
+                      {' '}| Remarks: <span className="font-medium text-ink-dark">{viewPurchase.rejection_reason}</span>
+                    </>
+                  ) : null}
                 </p>
               </div>
               <button
