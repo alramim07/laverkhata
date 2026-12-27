@@ -626,7 +626,7 @@ export default function Settings() {
             <label className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-ink-dark">Notification Number
               <span className="group relative inline-flex">
                 <button type="button" aria-label="What is Notification Number?" className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-primary/15 text-xs font-bold text-brand-deep">?</button>
-                <span className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 w-64 -translate-x-1/2 rounded-xl bg-ink-dark px-3 py-2 text-xs font-normal text-white opacity-0 shadow-lg transition group-hover:opacity-100">Enter the mobile number where you want to receive subscription expiry SMS alerts before your POS expires (7 days before, 3 days before, and on the expiry date).</span>
+                <span className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 w-64 -translate-x-1/2 rounded-xl bg-ink-dark px-3 py-2 text-xs font-normal text-white opacity-0 shadow-lg transition group-hover:opacity-100">Enter the mobile number where you want to receive subscription expiry SMS alerts before your POS expires.</span>
               </span>
             </label>
             <input type="tel" value={notificationNumber} onChange={(e) => setNotificationNumber(e.target.value)} placeholder="e.g. 01XXXXXXXXX" className="w-full rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary" />

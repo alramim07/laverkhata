@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import { api, type OwnerSummary } from '../api/client'
 
 interface StorePOSLayoutProps {
   children: ReactNode
@@ -62,6 +63,12 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
   const [notifOpen, setNotifOpen] = useState(false)
   const [contactsOpen, setContactsOpen] = useState(true)
   const [branding, setBranding] = useState<StoredBranding>(() => readBranding())
+  // Real Store Name from the store record (e.g. "Main Store"), never the
+  // slug ("mainstore"). Cached per slug to avoid a slug flash on load;
+  // refreshed from the server below.
+  const [storeName, setStoreName] = useState<string>(() =>
+    storeSlug ? localStorage.getItem(`laverkhata.store_name.${storeSlug}`) || '' : '',
+  )
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('laverkhata.sidebar.collapsed.v2') !== '0')
   const [sidebarHover, setSidebarHover] = useState(false)
   const sidebarExpanded = !collapsed || sidebarHover
@@ -87,6 +94,34 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
       window.removeEventListener('storage', syncBranding)
     }
   }, [])
+
+  useEffect(() => {
+    if (!storeSlug) return
+    setStoreName(localStorage.getItem(`laverkhata.store_name.${storeSlug}`) || '')
+    let cancelled = false
+    void (async () => {
+      try {
+        let name = ''
+        if (localStorage.getItem('laverkhata.role') === 'manager') {
+          // Manager-accessible: /me carries the manager's own store name.
+          const me = await api<{ store_name?: string | null; store_slug?: string | null }>('/api/v1/me')
+          if (me.store_slug === storeSlug) name = me.store_name?.trim() || ''
+        } else {
+          const summary = await api<OwnerSummary>('/api/v1/owner/summary')
+          name = summary.store_list.find((s) => s.slug === storeSlug)?.name?.trim() || ''
+        }
+        if (!cancelled && name) {
+          setStoreName(name)
+          localStorage.setItem(`laverkhata.store_name.${storeSlug}`, name)
+        }
+      } catch {
+        // Keep cached name; header falls back to the slug only if none.
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [storeSlug])
 
   function handleLogout() {
     const isManager = localStorage.getItem('laverkhata.role') === 'manager'
@@ -295,7 +330,7 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
                 </button>
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">Store POS</p>
-                  <p className="text-sm font-semibold text-ink-dark capitalize">{storeSlug}</p>
+                  <p className="text-sm font-semibold text-ink-dark">{storeName || storeSlug}</p>
                 </div>
               </div>
 
