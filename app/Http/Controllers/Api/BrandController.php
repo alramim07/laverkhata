@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api;
 use App\Actions\ManageBrand;
 use App\Http\Controllers\Controller;
 use App\Models\Brand;
+use App\Models\Manager;
 use App\Models\Owner;
 use App\Models\Store;
 use App\Tenancy\TenantContext;
@@ -100,12 +101,15 @@ final class BrandController extends Controller
         abort_if($storeId === '', 422, 'store_id is required.');
 
         $user = $request->user();
-        if (! $user instanceof Owner) {
-            abort(403);
-        }
-
         $store = Store::query()->find($storeId);
-        if ($store === null || $store->owner_id !== $user->id) {
+        if ($user instanceof Manager) {
+            if ($store === null || (string) $user->store_id !== (string) $store->id) {
+                abort(403);
+            }
+
+            return $store;
+        }
+        if (! $user instanceof Owner || $store === null || $store->owner_id !== $user->id) {
             abort(403);
         }
 

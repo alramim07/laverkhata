@@ -122,8 +122,9 @@ export default function Products() {
         )
         setProducts(perStore.flat())
         void loadFilterOptions(summary.store_list.map((store) => String(store.id)))
-      } catch {
+      } catch (err) {
         setProducts([])
+        setMessage(err instanceof Error ? err.message : 'Could not load products.')
       } finally {
         setLoading(false)
       }

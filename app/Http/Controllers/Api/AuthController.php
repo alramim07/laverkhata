@@ -183,13 +183,30 @@ final class AuthController extends Controller
 
     public function me(Request $request): JsonResponse
     {
+        $user = $request->user();
+
+        if ($user instanceof Manager) {
+            $store = Store::query()->find($user->store_id);
+
+            return response()->json([
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'role' => 'manager',
+                'store_id' => $user->store_id,
+                'store_slug' => $store?->slug,
+                'store_name' => $store?->name,
+            ]);
+        }
+
         /** @var Owner $owner */
-        $owner = $request->user();
+        $owner = $user;
 
         return response()->json([
             'id' => $owner->id,
             'name' => $owner->name,
             'email' => $owner->email,
+            'role' => 'owner',
             'store_limit' => $owner->store_limit,
         ]);
     }

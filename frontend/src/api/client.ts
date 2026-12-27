@@ -79,8 +79,26 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export async function resolveStoreId(storeSlug?: string): Promise<string> {
-  const mgrStoreId = localStorage.getItem('laverkhata.manager_store_id')
-  if (mgrStoreId) return mgrStoreId
+  const isManager = localStorage.getItem('laverkhata.role') === 'manager'
+  if (isManager) {
+    const mgrStoreId = localStorage.getItem('laverkhata.manager_store_id')
+    const mgrSlug = localStorage.getItem('laverkhata.manager_store_slug')
+    const validId = mgrStoreId && mgrStoreId !== 'undefined' && mgrStoreId !== 'null'
+    if (validId && (!storeSlug || mgrSlug === storeSlug)) return mgrStoreId
+    // Stale/missing local store info (e.g. session from an older build):
+    // ask the server which store this manager belongs to and refresh it.
+    try {
+      const me = await api<{ store_id?: string; store_slug?: string }>('/api/v1/me')
+      if (me.store_id) {
+        localStorage.setItem('laverkhata.manager_store_id', me.store_id)
+        if (me.store_slug) localStorage.setItem('laverkhata.manager_store_slug', me.store_slug)
+        if (!storeSlug || me.store_slug === storeSlug) return me.store_id
+      }
+    } catch {
+      // fall through to empty; backend still blocks other stores
+    }
+    return ''
+  }
   if (!storeSlug) return ''
   const summary = await api<OwnerSummary>('/api/v1/owner/summary')
   return summary.store_list.find((s) => s.slug === storeSlug)?.id ?? ''

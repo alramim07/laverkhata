@@ -46,7 +46,7 @@ Route::prefix('v1')->group(function (): void {
         Route::post('auth/manager-credentials', [AuthController::class, 'managerCredentials']);
         Route::post('auth/manager-logout', [AuthController::class, 'managerLogout']);
 
-        Route::middleware(['owner.only', 'must.change.credentials'])->get('me', [AuthController::class, 'me']);
+        Route::middleware('must.change.credentials')->get('me', [AuthController::class, 'me']);
         Route::get('owner/summary', [OwnerDashboardController::class, 'summary'])
             ->middleware(['owner.only', 'must.change.credentials']);
 
