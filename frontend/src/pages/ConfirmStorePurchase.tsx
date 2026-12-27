@@ -7,6 +7,8 @@ interface PurchaseItem {
   supplierName?: string
   invNo?: string
   productName?: string
+  brand?: string | null
+  brand_id?: string | null
   color?: string
   imei?: string
   qty?: number
@@ -53,7 +55,14 @@ function numbersEqual(a: string | number | undefined, b: string | number | undef
 
 function lineMatches(item: PurchaseItem, counterpart: PurchaseItem | undefined): boolean {
   if (!counterpart) return false
+  // Brand only counts when both sides carry one: store entries are typed
+  // without a brand, so a missing brand must not turn a line into Unmatch.
+  const brandMatches =
+    !normalize(item.brand) ||
+    !normalize(counterpart.brand) ||
+    normalize(item.brand) === normalize(counterpart.brand)
   return (
+    brandMatches &&
     numbersEqual(item.qty ?? 1, counterpart.qty ?? 1) &&
     numbersEqual(item.cost, counterpart.cost) &&
     numbersEqual(item.sale, counterpart.sale)
@@ -389,6 +398,7 @@ export default function ConfirmStorePurchase() {
                         <thead className="border-b border-silver-muted/60 text-text-muted">
                           <tr>
                             <th className="pb-2 pr-3">Product</th>
+                            <th className="pb-2 pr-3">Brand</th>
                             <th className="pb-2 pr-3">Color</th>
                             <th className="pb-2 pr-3">IMEI</th>
                             <th className="pb-2 pr-3">Qty</th>
@@ -400,7 +410,7 @@ export default function ConfirmStorePurchase() {
                         <tbody className="divide-y divide-silver-muted/40">
                           {(selected.items ?? []).length === 0 ? (
                             <tr>
-                              <td colSpan={7} className="py-6 text-center text-text-muted">
+                              <td colSpan={8} className="py-6 text-center text-text-muted">
                                 No product items recorded (Expected Qty:{' '}
                                 {selected.expected_quantity ?? 0}).
                               </td>
@@ -408,7 +418,7 @@ export default function ConfirmStorePurchase() {
                           ) : showUnmatchOnly &&
                             selectedComparison.storeLineMatched.every(Boolean) ? (
                             <tr>
-                              <td colSpan={7} className="py-6 text-center text-text-muted">
+                              <td colSpan={8} className="py-6 text-center text-text-muted">
                                 No unmatch items.
                               </td>
                             </tr>
@@ -421,6 +431,7 @@ export default function ConfirmStorePurchase() {
                                   <td className="py-2 pr-3 font-medium text-ink-dark">
                                     {item.productName || '—'}
                                   </td>
+                                  <td className="py-2 pr-3">{item.brand || '—'}</td>
                                   <td className="py-2 pr-3">{item.color || '—'}</td>
                                   <td className="py-2 pr-3">{item.imei || '—'}</td>
                                   <td className="py-2 pr-3">{item.qty ?? 1}</td>
@@ -447,6 +458,7 @@ export default function ConfirmStorePurchase() {
                         <thead className="border-b border-silver-muted/60 text-text-muted">
                           <tr>
                             <th className="pb-2 pr-3">Product</th>
+                            <th className="pb-2 pr-3">Brand</th>
                             <th className="pb-2 pr-3">Color</th>
                             <th className="pb-2 pr-3">IMEI</th>
                             <th className="pb-2 pr-3">Qty</th>
@@ -458,20 +470,20 @@ export default function ConfirmStorePurchase() {
                         <tbody className="divide-y divide-silver-muted/40">
                           {selectedComparison.status === 'no-owner-entry' ? (
                             <tr>
-                              <td colSpan={7} className="py-6 text-center text-text-muted">
+                              <td colSpan={8} className="py-6 text-center text-text-muted">
                                 The owner has not distributed anything to this store from this invoice.
                               </td>
                             </tr>
                           ) : selectedComparison.ownerItems.length === 0 ? (
                             <tr>
-                              <td colSpan={7} className="py-6 text-center text-text-muted">
+                              <td colSpan={8} className="py-6 text-center text-text-muted">
                                 No product items recorded.
                               </td>
                             </tr>
                           ) : showUnmatchOnly &&
                             selectedComparison.ownerLineMatched.every(Boolean) ? (
                             <tr>
-                              <td colSpan={7} className="py-6 text-center text-text-muted">
+                              <td colSpan={8} className="py-6 text-center text-text-muted">
                                 No unmatch items.
                               </td>
                             </tr>
@@ -484,6 +496,7 @@ export default function ConfirmStorePurchase() {
                                   <td className="py-2 pr-3 font-medium text-ink-dark">
                                     {item.productName || '—'}
                                   </td>
+                                  <td className="py-2 pr-3">{item.brand || '—'}</td>
                                   <td className="py-2 pr-3">{item.color || '—'}</td>
                                   <td className="py-2 pr-3">{item.imei || '—'}</td>
                                   <td className="py-2 pr-3">{item.qty ?? 1}</td>

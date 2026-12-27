@@ -235,6 +235,8 @@ final class OwnerPurchaseController extends Controller
             'items.*.invNo' => ['nullable', 'string', 'max:255'],
             'items.*.invDate' => ['nullable', 'string', 'max:50'],
             'items.*.productName' => ['required', 'string', 'max:255'],
+            'items.*.brand' => ['nullable', 'string', 'max:255'],
+            'items.*.brand_id' => ['nullable', 'string', 'max:255'],
             'items.*.color' => ['nullable', 'string', 'max:255'],
             'items.*.imei' => ['nullable', 'string', 'max:255'],
             'items.*.qty' => ['required', 'numeric', 'min:0.01'],

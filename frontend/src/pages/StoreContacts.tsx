@@ -249,7 +249,7 @@ export default function StoreContacts() {
     (n) => n === 1 || n === totalPages || Math.abs(n - safePage) <= 2,
   )
 
-  // Open one invoice in a new full-screen window with the print dialog.
+  // Open one invoice in a new full-screen window, view only (no print dialog).
   // The window is opened synchronously in the click handler, before the
   // async fetch, so popup blockers allow it; it shows a loading message
   // until the invoice paper is written into it.
@@ -307,7 +307,7 @@ export default function StoreContacts() {
       // Render the paper offscreen in this page, then clone it into the
       // already-open full-screen window (flushSync so the DOM exists now).
       flushSync(() => setPrintInvoiceData(data))
-      printInvoicePaper('customer-invoice-paper', printWindow)
+      printInvoicePaper('customer-invoice-paper', printWindow, { viewOnly: true })
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Could not load invoice.'
       setToast(message)

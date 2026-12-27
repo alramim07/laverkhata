@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace App\Actions\Purchase;
 
 use App\Actions\Stock\PostMovement;
+use App\Models\Brand;
 use App\Models\Owner;
+use App\Models\OwnerDistribution;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\Purchase;
 use App\Models\SerializedUnit;
 use App\Models\StockLedger;
 use App\Models\Store;
+use App\Tenancy\TenantScope;
 
 /**
  * Turns a confirmed purchase's items into real products + stock for that
@@ -44,6 +47,10 @@ final class ReceivePurchaseStock
         }
 
         $items = is_array($purchase->items_json) ? $purchase->items_json : [];
+        // Store purchase entries are typed by the store and may not carry a
+        // brand; fall back to the owner's distribution for the same invoice
+        // + store (matched per line below) so the brand still reaches stock.
+        $distributedItems = $this->distributedItems($owner, $store, $purchase);
         $productCount = 0;
         $totalQuantity = 0;
 
@@ -63,6 +70,7 @@ final class ReceivePurchaseStock
             $supplierName = trim((string) ($item['supplierName'] ?? $purchase->supplier_name ?? ''));
             $cost = $this->money($item['cost'] ?? $item['purchase_price'] ?? 0);
             $sale = $this->money($item['sale'] ?? $item['sale_price'] ?? 0);
+            $brandId = $this->resolveBrandId($owner, $store, $item, $distributedItems, $name, $color, $imei);
 
             // Match only inside this store: same product name in another
             // store is a different product with its own stock.
@@ -77,7 +85,7 @@ final class ReceivePurchaseStock
                     'owner_id' => $owner->id,
                     'store_id' => $store->id,
                     'category_id' => null,
-                    'brand_id' => null,
+                    'brand_id' => $brandId,
                     'name' => $name,
                     'supplier_name' => $supplierName !== '' ? $supplierName : null,
                     'purchase_price' => $cost,
@@ -88,6 +96,9 @@ final class ReceivePurchaseStock
                 $productCount++;
             } else {
                 $product->update([
+                    // Only overwrite the brand when this receipt carries one;
+                    // old items without a brand keep the existing assignment.
+                    'brand_id' => $brandId ?? $product->brand_id,
                     'supplier_name' => $supplierName !== '' ? $supplierName : $product->supplier_name,
                     'purchase_price' => $cost,
                     'sale_price' => $sale,
@@ -158,6 +169,101 @@ final class ReceivePurchaseStock
         }
 
         return ['products' => $productCount, 'quantity' => $totalQuantity, 'already_received' => false];
+    }
+
+    /**
+     * Items the owner distributed to this store under the same invoice no.
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    private function distributedItems(Owner $owner, Store $store, Purchase $purchase): array
+    {
+        $invoiceNo = trim((string) ($purchase->invoice_no ?? ''));
+        if ($invoiceNo === '') {
+            return [];
+        }
+
+        $items = [];
+        $distributions = OwnerDistribution::query()
+            ->where('owner_id', $owner->id)
+            ->where('store_id', $store->id)
+            ->whereRaw('LOWER(invoice_no) = ?', [mb_strtolower($invoiceNo)])
+            ->get();
+        foreach ($distributions as $distribution) {
+            foreach (is_array($distribution->items_json) ? $distribution->items_json : [] as $item) {
+                if (is_array($item)) {
+                    $items[] = $item;
+                }
+            }
+        }
+
+        return $items;
+    }
+
+    /**
+     * Resolve the item's brand to a brand row in the target store, creating
+     * it there if needed. The brand name comes from the store item itself,
+     * else from the matching owner-distribution line (same IMEI, or same
+     * product name + color). A representative brand_id from another store
+     * is never used directly — brands are per-store rows.
+     *
+     * @param  array<string,mixed>  $item
+     * @param  array<int,array<string,mixed>>  $distributedItems
+     */
+    private function resolveBrandId(Owner $owner, Store $store, array $item, array $distributedItems, string $name, string $color, string $imei): ?string
+    {
+        $brandName = trim((string) ($item['brand'] ?? $item['brand_name'] ?? ''));
+        $brandIdHint = trim((string) ($item['brand_id'] ?? ''));
+
+        if ($brandName === '') {
+            foreach ($distributedItems as $distributed) {
+                $distributedImei = trim((string) ($distributed['imei'] ?? ''));
+                $matches = $imei !== ''
+                    ? $distributedImei === $imei
+                    : mb_strtolower(trim((string) ($distributed['productName'] ?? ''))) === mb_strtolower($name)
+                        && mb_strtolower(trim((string) ($distributed['color'] ?? ''))) === mb_strtolower($color);
+                if ($matches) {
+                    $brandName = trim((string) ($distributed['brand'] ?? $distributed['brand_name'] ?? ''));
+                    $brandIdHint = trim((string) ($distributed['brand_id'] ?? ''));
+                    break;
+                }
+            }
+        }
+
+        if ($brandName === '' && $brandIdHint !== '') {
+            // Name missing but an id was carried: borrow that brand's name
+            // (owner-scoped, any of the owner's stores), then find/create
+            // the same-named brand in the target store below.
+            $hinted = Brand::query()
+                ->withoutGlobalScope(TenantScope::class)
+                ->where('owner_id', $owner->id)
+                ->find($brandIdHint);
+            $brandName = trim((string) ($hinted?->name ?? ''));
+        }
+
+        if ($brandName === '') {
+            return null;
+        }
+
+        $brand = Brand::query()
+            ->withoutGlobalScope(TenantScope::class)
+            ->withTrashed()
+            ->where('owner_id', $owner->id)
+            ->where('store_id', $store->id)
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower($brandName)])
+            ->first();
+
+        if ($brand === null) {
+            $brand = Brand::query()->create([
+                'owner_id' => $owner->id,
+                'store_id' => $store->id,
+                'name' => $brandName,
+            ]);
+        } elseif ($brand->trashed()) {
+            $brand->restore();
+        }
+
+        return (string) $brand->id;
     }
 
     private function money(mixed $value): string

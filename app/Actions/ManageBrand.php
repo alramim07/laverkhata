@@ -6,6 +6,7 @@ namespace App\Actions;
 
 use App\Contracts\AuditLogger;
 use App\Models\Brand;
+use App\Models\Manager;
 use App\Models\Owner;
 use App\Models\Store;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -17,12 +18,16 @@ final class ManageBrand
     {
     }
 
-    public function create(Owner $owner, Store $store, string $name): Brand
+    /**
+     * Owner may add a brand to any of their stores; a manager may add
+     * one only to their own store (same rule as suppliers).
+     */
+    public function create(Owner|Manager $actor, Store $store, string $name): Brand
     {
-        $this->assertStoreOwnership($owner, $store);
+        $this->assertActorCanManageStore($actor, $store);
 
         $brand = Brand::query()->create([
-            'owner_id' => $owner->id,
+            'owner_id' => $store->owner_id,
             'store_id' => $store->id,
             'name' => trim($name),
             'status' => 'active',
@@ -31,6 +36,29 @@ final class ManageBrand
         $this->auditLogger->record('brand.created', 'brand', $brand->id, null, [
             'name' => $brand->name,
             'store_id' => $store->id,
+        ]);
+
+        return $brand;
+    }
+
+    /** Rename a brand. Owner: any of their stores. Manager: own store only. */
+    public function update(Owner|Manager $actor, Brand $brand, string $name): Brand
+    {
+        if ($actor instanceof Owner && $brand->owner_id !== $actor->id) {
+            throw new AuthorizationException('You may not edit this brand.');
+        }
+        if ($actor instanceof Manager
+            && ($actor->owner_id !== $brand->owner_id
+                || (string) $actor->store_id !== (string) $brand->store_id)) {
+            throw new AuthorizationException('You may not edit this brand.');
+        }
+
+        $before = ['name' => $brand->name];
+        $brand->update(['name' => trim($name)]);
+
+        $this->auditLogger->record('brand.updated', 'brand', $brand->id, $before, [
+            'name' => $brand->name,
+            'store_id' => $brand->store_id,
         ]);
 
         return $brand;
@@ -56,10 +84,15 @@ final class ManageBrand
         return $brand;
     }
 
-    private function assertStoreOwnership(Owner $owner, Store $store): void
+    private function assertActorCanManageStore(Owner|Manager $actor, Store $store): void
     {
-        if ($store->owner_id !== $owner->id) {
+        if ($actor instanceof Owner && $store->owner_id !== $actor->id) {
             throw new AuthorizationException('This store does not belong to the owner.');
+        }
+        if ($actor instanceof Manager
+            && ($actor->owner_id !== $store->owner_id
+                || (string) $actor->store_id !== (string) $store->id)) {
+            throw new AuthorizationException('You may only manage brands for your own store.');
         }
     }
 }

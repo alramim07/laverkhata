@@ -13,6 +13,7 @@ use App\Models\Store;
 use App\Tenancy\TenantContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
 final class BrandController extends Controller
@@ -28,23 +29,36 @@ final class BrandController extends Controller
 
         TenantContext::set($store);
 
+        // Do not use withCount() with distinct()->select('category_id') here:
+        // Laravel turns withCount into a count(*) aggregate subquery, so that
+        // combination produces invalid SQL, the request fails with a 500, and
+        // the brands page showed an empty list. Eager-load only the columns
+        // needed and count distinct non-null categories in PHP instead.
         $brands = Brand::query()
             ->withCount('products')
-            ->withCount(['products as categories_count' => static function ($query): void {
-                $query->whereNotNull('category_id')->distinct()->select('category_id');
-            }])
+            ->with('products:id,brand_id,category_id')
             ->orderBy('name')
             ->get()
-            ->map(static fn (Brand $brand): array => [
-                'id' => $brand->id,
-                'name' => $brand->name,
-                'status' => $brand->status,
-                'products_count' => (int) $brand->products_count,
-                'total_products' => (int) $brand->products_count,
-                'total_quantity' => 0,
-                'categories_count' => (int) $brand->categories_count,
-                'category_count' => (int) $brand->categories_count,
-            ])
+            ->map(static function (Brand $brand) use ($store): array {
+                $categoriesCount = $brand->products
+                    ->pluck('category_id')
+                    ->filter(static fn ($categoryId): bool => $categoryId !== null && $categoryId !== '')
+                    ->unique()
+                    ->count();
+
+                return [
+                    'id' => $brand->id,
+                    'name' => $brand->name,
+                    'status' => $brand->status,
+                    'store_id' => $brand->store_id,
+                    'store_name' => $store->name,
+                    'products_count' => (int) $brand->products_count,
+                    'total_products' => (int) $brand->products_count,
+                    'total_quantity' => 0,
+                    'categories_count' => $categoriesCount,
+                    'category_count' => $categoriesCount,
+                ];
+            })
             ->values();
 
         return response()->json(['data' => $brands]);
@@ -58,18 +72,54 @@ final class BrandController extends Controller
             'name' => ['required', 'string', 'max:255'],
         ]);
 
-        /** @var Owner $owner */
-        $owner = $request->user();
-        $store = Store::query()->where('owner_id', $owner->id)->findOrFail($validated['store_id']);
+        // Owner: any of their stores. Manager: their own store only.
+        $store = $this->resolveOwnedStore($request);
+
+        /** @var Owner|Manager $actor */
+        $actor = $request->user();
 
         TenantContext::set($store);
-        $brand = $this->brands->create($owner, $store, $validated['name']);
+        $this->assertNameIsUniqueInStore($validated['name']);
+        $brand = $this->brands->create($actor, $store, $validated['name']);
 
         return response()->json(['data' => [
             'id' => $brand->id,
             'name' => $brand->name,
             'status' => $brand->status,
+            'store_id' => $brand->store_id,
+            'store_name' => $store->name,
         ]], 201);
+    }
+
+    public function update(Request $request, string $brand): JsonResponse
+    {
+        $validated = $request->validate([
+            'store_id' => ['required', 'string'],
+            'name' => ['required', 'string', 'max:255'],
+        ]);
+
+        // Owner: any of their stores. Manager: their own store only.
+        // Manual load by string id (no route-model binding) so the tenant
+        // scope is set before the brand is fetched, like destroy().
+        $store = $this->resolveOwnedStore($request);
+        TenantContext::set($store);
+
+        $record = Brand::query()->findOrFail($brand);
+        $this->authorize('update', $record);
+
+        /** @var Owner|Manager $actor */
+        $actor = $request->user();
+
+        $this->assertNameIsUniqueInStore($validated['name'], $record->id);
+        $updated = $this->brands->update($actor, $record, $validated['name']);
+
+        return response()->json(['data' => [
+            'id' => $updated->id,
+            'name' => $updated->name,
+            'status' => $updated->status,
+            'store_id' => $updated->store_id,
+            'store_name' => $store->name,
+        ]]);
     }
 
     public function destroy(Request $request, string $brand): JsonResponse
@@ -88,11 +138,30 @@ final class BrandController extends Controller
         } catch (InvalidArgumentException $exception) {
             return response()->json([
                 'code' => $exception->getMessage(),
-                'message' => 'Brand cannot be archived while products reference it.',
+                'message' => 'Brand cannot be removed while products reference it.',
             ], 409);
         }
 
         return response()->json(['status' => 'archived']);
+    }
+
+    /**
+     * Brand names must be unique within a store (case-insensitive).
+     * The tenant scope already limits the query to the current store,
+     * and soft-deleted (removed) brands do not block re-adding a name.
+     */
+    private function assertNameIsUniqueInStore(string $name, ?string $exceptBrandId = null): void
+    {
+        $exists = Brand::query()
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower(trim($name))])
+            ->when($exceptBrandId !== null, fn ($query) => $query->whereKeyNot($exceptBrandId))
+            ->exists();
+
+        if ($exists) {
+            throw ValidationException::withMessages([
+                'name' => 'A brand with this name already exists in this store.',
+            ]);
+        }
     }
 
     private function resolveOwnedStore(Request $request): Store

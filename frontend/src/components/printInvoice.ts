@@ -49,7 +49,14 @@ export function openInvoicePrintWindow(): Window | null {
   return printWindow
 }
 
-export function printInvoicePaper(elementId: string, existingWindow?: Window | null) {
+// options.viewOnly: show the invoice in the full-screen window only —
+// no print dialog, and the window stays open until the user closes it.
+export function printInvoicePaper(
+  elementId: string,
+  existingWindow?: Window | null,
+  options?: { viewOnly?: boolean },
+) {
+  const viewOnly = options?.viewOnly === true
   const host = document.getElementById(elementId)
   if (!host) return
   const paper = host.classList.contains('invoice-paper')
@@ -62,6 +69,9 @@ export function printInvoicePaper(elementId: string, existingWindow?: Window | n
       : window.open('', '_blank', fullScreenFeatures())
   if (printWindow) maximizeWindow(printWindow)
   if (!printWindow) {
+    // View-only has no in-place fallback; the caller already told the
+    // user to allow pop-ups.
+    if (viewOnly) return
     // Popup blocked: fall back to the in-place print stylesheet.
     host.classList.add('invoice-printing')
     const cleanup = () => {
@@ -127,11 +137,23 @@ ${inlineStyles}
   .invoice-signatures { margin-top: auto !important; }
   .invoice-footer-note { text-align: center !important; padding-bottom: 0 !important; }
   img { max-width: 100%; }
-</style>
+${viewOnly ? `
+  @media screen {
+    html, body { background: #e5e7eb; }
+    body { height: auto; min-height: 100vh; display: flex; justify-content: center; padding: 24px 16px; }
+    .invoice-paper { width: 210mm !important; max-width: 100% !important; height: auto !important; min-height: 280mm; max-height: none !important; overflow: visible !important; background: #fff; box-shadow: 0 8px 32px rgba(0,0,0,0.18) !important; padding: 8mm 10mm; box-sizing: border-box; }
+  }
+` : ''}</style>
 </head>
 <body>${clone.outerHTML}</body>
 </html>`)
   printWindow.document.close()
+
+  if (viewOnly) {
+    // Show only: no print dialog, no auto-close.
+    printWindow.focus()
+    return
+  }
 
   const startPrint = () => {
     printWindow.focus()

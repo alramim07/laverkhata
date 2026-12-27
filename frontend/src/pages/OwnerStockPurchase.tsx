@@ -9,6 +9,8 @@ interface PurchaseItemRow {
   invNo?: string
   invDate?: string
   productName: string
+  brand?: string | null
+  brand_id?: string | null
   color?: string
   imei?: string
   qty: number
@@ -57,9 +59,16 @@ interface StoreOption {
   slug: string
 }
 
+interface BrandOption {
+  id: string
+  name: string
+}
+
 interface DraftRow {
   key: string
   productName: string
+  brand: string
+  brand_id: string
   color: string
   imei: string
   qty: number
@@ -75,6 +84,8 @@ function emptyRow(): DraftRow {
   return {
     key: String(Date.now() + Math.random()),
     productName: '',
+    brand: '',
+    brand_id: '',
     color: '',
     imei: '',
     qty: 1,
@@ -88,12 +99,144 @@ const inputClass =
 const glassClass =
   'rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)]'
 
+// Searchable brand dropdown for one product row. Typing filters the list;
+// only a picked brand is kept (free text alone is not saved as a brand).
+function BrandSearchSelect({
+  brands,
+  brand,
+  onChange,
+}: {
+  brands: BrandOption[]
+  brand: string
+  onChange: (brand: string, brandId: string) => void
+}) {
+  const [query, setQuery] = useState<string | null>(null)
+  const [open, setOpen] = useState(false)
+  const [highlight, setHighlight] = useState(0)
+  const display = query ?? brand
+  const filtered =
+    query === null || query.trim() === ''
+      ? brands
+      : brands.filter((b) => b.name.toLowerCase().includes(query.trim().toLowerCase()))
+
+  function select(option: BrandOption) {
+    onChange(option.name, option.id)
+    setQuery(null)
+    setOpen(false)
+  }
+
+  function clear() {
+    onChange('', '')
+    setQuery('')
+    setHighlight(0)
+    setOpen(true)
+  }
+
+  return (
+    <div className="relative">
+      <input
+        type="text"
+        role="combobox"
+        aria-expanded={open}
+        aria-label="Brand"
+        value={display}
+        placeholder="Search Brand"
+        autoComplete="off"
+        onFocus={() => setOpen(true)}
+        onBlur={() => {
+          setOpen(false)
+          setQuery(null)
+        }}
+        onChange={(e) => {
+          const value = e.target.value
+          setQuery(value)
+          setOpen(true)
+          setHighlight(0)
+          // Editing the text away from the picked brand clears the pick,
+          // so a stale brand_id is never saved with different text.
+          if (brand && value.trim().toLowerCase() !== brand.trim().toLowerCase()) {
+            onChange('', '')
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            setOpen(true)
+            setHighlight((h) => Math.min(h + 1, Math.max(filtered.length - 1, 0)))
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault()
+            setHighlight((h) => Math.max(h - 1, 0))
+          } else if (e.key === 'Enter' && open && filtered[highlight]) {
+            e.preventDefault()
+            select(filtered[highlight])
+          } else if (e.key === 'Escape' && open) {
+            e.preventDefault()
+            e.stopPropagation()
+            setOpen(false)
+            setQuery(null)
+          } else if (e.key === 'Tab') {
+            setOpen(false)
+            setQuery(null)
+          }
+        }}
+        className={`${inputClass} pr-8`}
+      />
+      {display ? (
+        <button
+          type="button"
+          aria-label="Clear brand"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={clear}
+          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-1.5 py-0.5 text-xs font-bold text-text-muted hover:bg-background-alt hover:text-ink-dark"
+        >
+          ✕
+        </button>
+      ) : null}
+      {open ? (
+        <ul
+          role="listbox"
+          aria-label="Brands"
+          className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-auto rounded-xl border border-white/80 bg-white py-1 shadow-2xl"
+        >
+          {filtered.length === 0 ? (
+            <li className="px-3 py-2 text-sm text-text-muted">
+              {brands.length === 0
+                ? 'No brands yet. Add brands in a store first.'
+                : 'No brands match your search.'}
+            </li>
+          ) : (
+            filtered.map((option, idx) => (
+              <li key={`${option.id}-${option.name}`} role="option" aria-selected={option.name === brand}>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setHighlight(idx)}
+                  onClick={() => select(option)}
+                  className={`block w-full px-3 py-2 text-left text-sm ${
+                    idx === highlight
+                      ? 'bg-brand-primary/15 font-semibold text-brand-deep'
+                      : 'text-ink-dark hover:bg-brand-primary/10'
+                  }`}
+                >
+                  {option.name}
+                </button>
+              </li>
+            ))
+          )}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
 export default function OwnerStockPurchase() {
   const [tab, setTab] = useState<'add' | 'inventory' | 'distributions' | 'suppliers'>('add')
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [purchases, setPurchases] = useState<OwnerPurchase[]>([])
   const [distributions, setDistributions] = useState<Distribution[]>([])
   const [stores, setStores] = useState<StoreOption[]>([])
+  const [brands, setBrands] = useState<BrandOption[]>([])
+  const [brandsError, setBrandsError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [toast, setToast] = useState<string | null>(null)
 
@@ -144,6 +287,36 @@ export default function OwnerStockPurchase() {
     setPurchases(unwrap(purRes))
     setDistributions(unwrap(distRes))
     setSuppliers(unwrap(supRes))
+    // Brands are per-store rows; the owner picks from the union across all
+    // of their stores, deduped by name (case-insensitive), keeping one
+    // representative id + name per brand.
+    let brandFailures = 0
+    const perStoreBrands = await Promise.all(
+      storeList.map(async (store) => {
+        try {
+          const res = await api<{ data?: BrandOption[] } | BrandOption[]>(
+            `/api/v1/brands?store_id=${encodeURIComponent(store.id)}`,
+          )
+          return unwrap(res)
+        } catch {
+          brandFailures += 1
+          return [] as BrandOption[]
+        }
+      }),
+    )
+    const brandByName = new Map<string, BrandOption>()
+    for (const option of perStoreBrands.flat()) {
+      const name = (option.name ?? '').trim()
+      if (!name) continue
+      const key = name.toLowerCase()
+      if (!brandByName.has(key)) brandByName.set(key, { id: String(option.id), name })
+    }
+    setBrands([...brandByName.values()].sort((a, b) => a.name.localeCompare(b.name)))
+    setBrandsError(
+      brandFailures > 0
+        ? 'Could not load brands from every store — the Brand list may be incomplete. Refresh to try again.'
+        : null,
+    )
     setLoading(false)
   }, [])
 
@@ -199,6 +372,8 @@ export default function OwnerStockPurchase() {
             invNo: invoiceNo.trim(),
             invDate: invoiceDate,
             productName: r.productName.trim(),
+            brand: r.brand.trim() || null,
+            brand_id: r.brand_id || null,
             color: r.color.trim(),
             imei: r.imei.trim(),
             qty: Math.max(1, r.qty || 1),
@@ -456,9 +631,10 @@ export default function OwnerStockPurchase() {
 
           <div className="space-y-3">
             <h2 className="text-lg font-semibold text-ink-dark">Products</h2>
+            {brandsError ? <p className="text-sm font-semibold text-accent-coral">{brandsError}</p> : null}
             {rows.map((row, idx) => (
-              <div key={row.key} className="grid gap-3 rounded-2xl border border-white/80 bg-white/50 p-4 sm:grid-cols-12">
-                <label className="block sm:col-span-3">
+              <div key={row.key} className="grid gap-3 rounded-2xl border border-white/80 bg-white/50 p-4 sm:grid-cols-6 xl:grid-cols-12">
+                <label className="block sm:col-span-3 xl:col-span-3">
                   <span className="mb-1 block text-xs font-bold text-text-muted">Product Name *</span>
                   <input
                     type="text"
@@ -468,19 +644,27 @@ export default function OwnerStockPurchase() {
                     className={inputClass}
                   />
                 </label>
-                <label className="block sm:col-span-2">
+                <div className="block sm:col-span-3 xl:col-span-2">
+                  <span className="mb-1 block text-xs font-bold text-text-muted">Brand</span>
+                  <BrandSearchSelect
+                    brands={brands}
+                    brand={row.brand}
+                    onChange={(brand, brand_id) => updateRow(row.key, { brand, brand_id })}
+                  />
+                </div>
+                <label className="block sm:col-span-2 xl:col-span-2">
                   <span className="mb-1 block text-xs font-bold text-text-muted">Color</span>
                   <input type="text" value={row.color} onChange={(e) => updateRow(row.key, { color: e.target.value })} placeholder="Color" className={inputClass} />
                 </label>
-                <label className="block sm:col-span-2">
+                <label className="block sm:col-span-2 xl:col-span-2">
                   <span className="mb-1 block text-xs font-bold text-text-muted">IMEI</span>
                   <input type="text" value={row.imei} onChange={(e) => updateRow(row.key, { imei: e.target.value })} placeholder="IMEI / SL" className={inputClass} />
                 </label>
-                <label className="block sm:col-span-1">
+                <label className="block sm:col-span-2 xl:col-span-1">
                   <span className="mb-1 block text-xs font-bold text-text-muted">Qty</span>
                   <input type="number" min={1} value={row.qty} onChange={(e) => updateRow(row.key, { qty: Number(e.target.value) })} className={inputClass} />
                 </label>
-                <div className="flex items-end gap-2 sm:col-span-4">
+                <div className="flex items-end gap-2 sm:col-span-6 xl:col-span-2">
                   <label className="block flex-1">
                     <span className="mb-1 block text-xs font-bold text-text-muted">Cost</span>
                     <input type="number" min={0} value={row.cost} onChange={(e) => updateRow(row.key, { cost: e.target.value })} placeholder="Cost" className={inputClass} />
@@ -669,12 +853,13 @@ export default function OwnerStockPurchase() {
             <div className="flex-1 overflow-auto">
               <table className="min-w-full text-left text-sm">
                 <thead className="border-b border-silver-muted/60 text-text-muted">
-                  <tr><th className="pb-2 pr-3">Product</th><th className="pb-2 pr-3">Color</th><th className="pb-2 pr-3">IMEI / SL</th><th className="pb-2 pr-3">Qty</th><th className="pb-2 pr-3">Cost</th><th className="pb-2">Sale</th></tr>
+                  <tr><th className="pb-2 pr-3">Product</th><th className="pb-2 pr-3">Brand</th><th className="pb-2 pr-3">Color</th><th className="pb-2 pr-3">IMEI / SL</th><th className="pb-2 pr-3">Qty</th><th className="pb-2 pr-3">Cost</th><th className="pb-2">Sale</th></tr>
                 </thead>
                 <tbody className="divide-y divide-silver-muted/40">
                   {(viewPurchase.items ?? []).map((item, idx) => (
                     <tr key={idx}>
                       <td className="py-2 pr-3 font-medium text-ink-dark">{item.productName || '—'}</td>
+                      <td className="py-2 pr-3">{item.brand || '—'}</td>
                       <td className="py-2 pr-3">{item.color || '—'}</td>
                       <td className="py-2 pr-3">{item.imei || '—'}</td>
                       <td className="py-2 pr-3">{item.qty ?? 1}</td>
@@ -712,7 +897,7 @@ export default function OwnerStockPurchase() {
             <div className="flex-1 overflow-auto">
               <table className="min-w-full text-left text-sm">
                 <thead className="border-b border-silver-muted/60 text-text-muted">
-                  <tr><th className="pb-2 pr-3">Select</th><th className="pb-2 pr-3">Product</th><th className="pb-2 pr-3">Color</th><th className="pb-2 pr-3">IMEI / SL</th><th className="pb-2 pr-3">Remaining</th><th className="pb-2">Distribute Qty</th></tr>
+                  <tr><th className="pb-2 pr-3">Select</th><th className="pb-2 pr-3">Product</th><th className="pb-2 pr-3">Brand</th><th className="pb-2 pr-3">Color</th><th className="pb-2 pr-3">IMEI / SL</th><th className="pb-2 pr-3">Remaining</th><th className="pb-2">Distribute Qty</th></tr>
                 </thead>
                 <tbody className="divide-y divide-silver-muted/40">
                   {(distributePurchase.items ?? []).map((item, idx) => {
@@ -724,6 +909,7 @@ export default function OwnerStockPurchase() {
                           <input type="checkbox" disabled={remaining === 0} checked={sel.checked} onChange={(e) => setDistributeSelection((prev) => ({ ...prev, [idx]: { ...sel, checked: e.target.checked } }))} className="h-4 w-4 accent-[#1689D8]" />
                         </td>
                         <td className="py-2 pr-3 font-medium text-ink-dark">{item.productName || '—'}</td>
+                        <td className="py-2 pr-3">{item.brand || '—'}</td>
                         <td className="py-2 pr-3">{item.color || '—'}</td>
                         <td className="py-2 pr-3">{item.imei || '—'}</td>
                         <td className="py-2 pr-3">{remaining} / {item.qty ?? 0}</td>

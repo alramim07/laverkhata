@@ -71,9 +71,16 @@ Route::prefix('v1')->group(function (): void {
         Route::delete('categories/{category}', [CategoryController::class, 'destroy'])
             ->middleware('must.change.credentials');
 
+        // Brands are per store: owner (super admin) manages every store,
+        // a manager lists/adds/edits only their own store; only the
+        // owner may remove a brand (enforced in BrandPolicy/controller).
         Route::get('brands', [BrandController::class, 'index'])
             ->middleware('must.change.credentials');
         Route::post('brands', [BrandController::class, 'store'])
+            ->middleware('must.change.credentials');
+        Route::put('brands/{brand}', [BrandController::class, 'update'])
+            ->middleware('must.change.credentials');
+        Route::patch('brands/{brand}', [BrandController::class, 'update'])
             ->middleware('must.change.credentials');
         Route::delete('brands/{brand}', [BrandController::class, 'destroy'])
             ->middleware('must.change.credentials');

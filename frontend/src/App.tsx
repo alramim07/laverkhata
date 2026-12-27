@@ -9,6 +9,7 @@ const Login = lazy(() => import('./pages/Login'))
 const ManagerLogin = lazy(() => import('./pages/ManagerLogin'))
 const Credentials = lazy(() => import('./pages/Credentials'))
 const OwnerLanding = lazy(() => import('./pages/OwnerLanding'))
+const OwnerBrands = lazy(() => import('./pages/OwnerBrands'))
 const Products = lazy(() => import('./pages/Products'))
 const DeletedProducts = lazy(() => import('./pages/DeletedProducts'))
 const ReturnProducts = lazy(() => import('./pages/ReturnProducts'))
@@ -82,6 +83,11 @@ export default function App() {
           <Route path="/products" element={
             <PrivateRoute>
               <Products />
+            </PrivateRoute>
+          } />
+          <Route path="/brands" element={
+            <PrivateRoute>
+              <OwnerBrands />
             </PrivateRoute>
           } />
           <Route path="/deleted-products" element={

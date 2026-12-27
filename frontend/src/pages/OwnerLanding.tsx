@@ -205,7 +205,7 @@ export default function OwnerLanding() {
 
         <section className={`grid gap-4 sm:grid-cols-2 xl:grid-cols-5 mb-8 transition-opacity ${refreshing ? 'opacity-60' : ''}`}>
           <StatCard label="Stock Items" value={String(summary.stock_items)} />
-          <StatCard label="Brands" value={String(summary.brands)} />
+          <StatCard label="Brands" value={String(summary.brands)} to="/brands" />
           <StatCard label={`${periodPrefix} Sales`} value={formatMoney(summary.sales ?? summary.today_sales)} />
           <StatCard label={`${periodPrefix} Expenses`} value={formatMoney(summary.expenses ?? summary.today_expenses)} />
           <StatCard

@@ -9,6 +9,8 @@ interface PurchaseItemRow {
   invNo?: string
   invDate?: string
   productName: string
+  brand?: string | null
+  brand_id?: string | null
   color?: string
   imei?: string
   qty: number
@@ -456,6 +458,7 @@ export default function OwnerDistribute() {
                 <thead className="border-b border-silver-muted/60 text-text-muted">
                   <tr>
                     <th className="pb-2 pr-3">Product</th>
+                    <th className="pb-2 pr-3">Brand</th>
                     <th className="pb-2 pr-3">Color</th>
                     <th className="pb-2 pr-3">IMEI / SL</th>
                     <th className="pb-2 pr-3">Remaining</th>
@@ -475,6 +478,7 @@ export default function OwnerDistribute() {
                     return (
                       <tr key={idx} className={remaining === 0 ? 'opacity-50' : over ? 'bg-accent-coral/10' : ''}>
                         <td className="py-2 pr-3 font-medium text-ink-dark">{item.productName || '—'}</td>
+                        <td className="py-2 pr-3">{item.brand || '—'}</td>
                         <td className="py-2 pr-3">{item.color || '—'}</td>
                         <td className="py-2 pr-3">{item.imei || '—'}</td>
                         <td className="py-2 pr-3 font-bold text-brand-deep">{remaining}</td>
