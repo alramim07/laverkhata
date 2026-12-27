@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Navigate, useParams } from 'react-router-dom'
 import InvoicePaper from '../components/InvoicePaper'
+import { printInvoicePaper } from '../components/printInvoice'
 
 interface PublicInvoiceData {
   invoice_number?: string
@@ -40,19 +41,6 @@ interface PublicInvoiceData {
     unit_price?: string | number
   }>
   payments?: Array<{ method?: string; amount?: string | number }>
-}
-
-function printInvoicePaper(elementId: string) {
-  const el = document.getElementById(elementId)
-  if (!el) return
-  el.classList.add('invoice-printing')
-  const cleanup = () => {
-    el.classList.remove('invoice-printing')
-    window.removeEventListener('afterprint', cleanup)
-  }
-  window.addEventListener('afterprint', cleanup)
-  window.print()
-  window.setTimeout(cleanup, 1000)
 }
 
 function readCompanyLogo(): string | null {

@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { api, resolveStoreId, type OwnerSummary } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import InvoicePaper from '../components/InvoicePaper'
+import { printInvoicePaper } from '../components/printInvoice'
 
 interface InvoiceRow {
   id: string
@@ -43,19 +44,6 @@ interface InvoicePreview extends InvoiceRow {
     net_amount?: string | number
   }>
   payments?: Array<{ method?: string; amount?: string | number; created_at?: string }>
-}
-
-function printInvoicePaper(elementId: string) {
-  const el = document.getElementById(elementId)
-  if (!el) return
-  el.classList.add('invoice-printing')
-  const cleanup = () => {
-    el.classList.remove('invoice-printing')
-    window.removeEventListener('afterprint', cleanup)
-  }
-  window.addEventListener('afterprint', cleanup)
-  window.print()
-  window.setTimeout(cleanup, 1000)
 }
 
 function readCompanyLogo(): string | null {
@@ -179,20 +167,38 @@ export default function StoreInvoices() {
       const targetId = await resolveStoreId(storeSlug)
       if (!targetId) return
       setStoreId(targetId)
-      // Current store contact for the live invoice preview; local settings
-      // remain the fallback per field (and entirely for manager sessions).
-      const summary = await api<OwnerSummary>('/api/v1/owner/summary').catch(() => null)
-      const matchedStore = summary?.store_list?.find(
-        (store) => store.slug === storeSlug || store.id === targetId,
-      )
-      if (matchedStore) {
-        const local = readLocalStoreContact()
-        setCurrentStore({
-          name: matchedStore.name || local.name,
-          retailAddress: matchedStore.retail_address || local.retailAddress,
-          email: matchedStore.email || local.email,
-          phone: matchedStore.phone || local.phone,
-        })
+      // Current store contact for the live invoice preview. Managers use
+      // the store settings endpoint (owner/summary is Super Admin only and
+      // must never be called with a manager token); local settings remain
+      // the fallback per field.
+      const isManager = localStorage.getItem('laverkhata.role') === 'manager'
+      if (isManager) {
+        const settings = await api<{
+          data?: { retail_address?: string | null; email?: string | null; phone?: string | null }
+        }>(`/api/v1/settings?store_id=${encodeURIComponent(targetId)}`).catch(() => null)
+        if (settings?.data) {
+          const local = readLocalStoreContact()
+          setCurrentStore({
+            name: local.name,
+            retailAddress: settings.data.retail_address || local.retailAddress,
+            email: settings.data.email || local.email,
+            phone: settings.data.phone || local.phone,
+          })
+        }
+      } else {
+        const summary = await api<OwnerSummary>('/api/v1/owner/summary').catch(() => null)
+        const matchedStore = summary?.store_list?.find(
+          (store) => store.slug === storeSlug || store.id === targetId,
+        )
+        if (matchedStore) {
+          const local = readLocalStoreContact()
+          setCurrentStore({
+            name: matchedStore.name || local.name,
+            retailAddress: matchedStore.retail_address || local.retailAddress,
+            email: matchedStore.email || local.email,
+            phone: matchedStore.phone || local.phone,
+          })
+        }
       }
       const payRes = await api<
         | { data?: Array<{ id: string; name: string; type?: string }> }

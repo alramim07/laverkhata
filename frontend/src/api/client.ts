@@ -71,7 +71,10 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
         window.location.href = '/credentials'
       }
     }
-    if (response.status === 401) {
+    // Only a true session expiry logs out. A 403 (authenticated but not
+    // allowed, e.g. manager on an owner-only endpoint) must never redirect
+    // to login; neither must any non-auth 401.
+    if (response.status === 401 && (!data.message || data.message === 'Unauthenticated.')) {
       localStorage.removeItem(TOKEN_KEY)
       if (!window.location.pathname.endsWith('/login')) {
         const isManager = localStorage.getItem('laverkhata.role') === 'manager'
