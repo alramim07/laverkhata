@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, type OwnerSummary } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import Pagination, { PAGE_SIZE } from '../components/Pagination'
 
 interface PurchaseItem {
   supplierName?: string
@@ -153,6 +154,7 @@ export default function ConfirmStorePurchase() {
   const [rejectConfirmOpen, setRejectConfirmOpen] = useState(false)
   const [rejectRemarks, setRejectRemarks] = useState('')
   const [rejecting, setRejecting] = useState(false)
+  const [page, setPage] = useState(1)
 
   async function loadAll() {
     try {
@@ -240,6 +242,8 @@ export default function ConfirmStorePurchase() {
     ({ comparison }) => statusFilter === 'all' || comparison.status === statusFilter,
   )
   const selectedComparison = selected ? comparePurchase(selected, distributions) : null
+  const safePage = Math.min(page, Math.max(1, Math.ceil(visibleRows.length / PAGE_SIZE)))
+  const pagedVisibleRows = visibleRows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
 
   const filterOptions: Array<{ key: StatusFilter; label: string }> = [
     { key: 'all', label: 'All' },
@@ -274,7 +278,7 @@ export default function ConfirmStorePurchase() {
           <button
             key={option.key}
             type="button"
-            onClick={() => setStatusFilter(option.key)}
+            onClick={() => { setStatusFilter(option.key); setPage(1) }}
             className={`rounded-xl px-4 py-2 text-sm font-bold ${
               statusFilter === option.key
                 ? 'bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] text-white shadow-brand'
@@ -290,6 +294,7 @@ export default function ConfirmStorePurchase() {
         {loading ? (
           <p className="py-6 text-center text-sm text-text-muted">Loading pending store purchases…</p>
         ) : (
+          <>
           <table className="min-w-full text-left text-sm">
             <thead className="border-b border-silver-muted/60 text-text-muted">
               <tr>
@@ -307,7 +312,7 @@ export default function ConfirmStorePurchase() {
                   </td>
                 </tr>
               ) : (
-                visibleRows.map(({ purchase: p, comparison }) => (
+                pagedVisibleRows.map(({ purchase: p, comparison }) => (
                   <tr key={p.id}>
                     <td className="py-3 pr-4 font-medium text-ink-dark">{p.invoice_no || p.id}</td>
                     <td className="py-3 pr-4 text-text-muted">{p.store_name}</td>
@@ -331,6 +336,8 @@ export default function ConfirmStorePurchase() {
               )}
             </tbody>
           </table>
+          <Pagination page={safePage} total={visibleRows.length} onPageChange={setPage} />
+          </>
         )}
       </section>
 

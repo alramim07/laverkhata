@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { api, resolveStoreId, type OwnerSummary } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import Pagination, { PAGE_SIZE } from '../components/Pagination'
 
 interface ProductItem {
   id: string
@@ -42,6 +43,7 @@ export default function Products() {
   const [allBrandNames, setAllBrandNames] = useState<string[]>([])
   const [allCategoryNames, setAllCategoryNames] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
+  const [page, setPage] = useState(1)
   const [deleteTarget, setDeleteTarget] = useState<ProductItem | null>(null)
   const [deleteRemarks, setDeleteRemarks] = useState('')
   const [deleting, setDeleting] = useState(false)
@@ -93,6 +95,7 @@ export default function Products() {
   }, [])
 
   useEffect(() => {
+    setPage(1)
     void (async () => {
       try {
         setLoading(true)
@@ -132,6 +135,7 @@ export default function Products() {
   }, [storeSlug, loadForStore, loadFilterOptions])
 
   async function handleStoreChange(nextStoreId: string) {
+    setPage(1)
     setStoreId(nextStoreId)
     setBrandFilter('all')
     setCategoryFilter('all')
@@ -229,12 +233,17 @@ export default function Products() {
   const filtersActive = search.trim() !== '' || brandFilter !== 'all' || categoryFilter !== 'all' || supplierFilter !== 'all' || sortBy !== 'default'
 
   function clearFilters() {
+    setPage(1)
     setSearch('')
     setBrandFilter('all')
     setCategoryFilter('all')
     setSupplierFilter('all')
     setSortBy('default')
   }
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const safePage = Math.min(Math.max(1, page), totalPages)
+  const paged = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
 
   const showStoreColumn = !storeSlug
 
@@ -302,13 +311,13 @@ export default function Products() {
             <input
               type="search"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setPage(1) }}
               placeholder="Search by name, SKU, IMEI, brand..."
               className="w-full rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
             />
             <select
               value={brandFilter}
-              onChange={(e) => setBrandFilter(e.target.value)}
+              onChange={(e) => { setBrandFilter(e.target.value); setPage(1) }}
               aria-label="Filter by brand"
               className="w-full rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm font-medium text-ink-dark outline-none focus:border-brand-primary"
             >
@@ -321,7 +330,7 @@ export default function Products() {
             </select>
             <select
               value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
+              onChange={(e) => { setCategoryFilter(e.target.value); setPage(1) }}
               aria-label="Filter by category"
               className="w-full rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm font-medium text-ink-dark outline-none focus:border-brand-primary"
             >
@@ -334,7 +343,7 @@ export default function Products() {
             </select>
             <select
               value={supplierFilter}
-              onChange={(e) => setSupplierFilter(e.target.value)}
+              onChange={(e) => { setSupplierFilter(e.target.value); setPage(1) }}
               aria-label="Filter by supplier"
               className="w-full rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm font-medium text-ink-dark outline-none focus:border-brand-primary"
             >
@@ -347,7 +356,7 @@ export default function Products() {
             </select>
             <select
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              onChange={(e) => { setSortBy(e.target.value as typeof sortBy); setPage(1) }}
               aria-label="Sort products"
               className="w-full rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm font-medium text-ink-dark outline-none focus:border-brand-primary"
             >
@@ -370,6 +379,7 @@ export default function Products() {
             </p>
           </div>
         ) : (
+          <>
           <div className="overflow-x-auto">
             <table className="min-w-full text-left text-sm">
               <thead className="border-b border-silver-muted/60 text-text-muted">
@@ -386,7 +396,7 @@ export default function Products() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-silver-muted/40">
-                {filtered.map((item) => (
+                {paged.map((item) => (
                   <tr key={`${item.store_id}-${item.id}`} className="hover:bg-white/50 transition-colors">
                     <td className="py-3 pr-4 font-medium text-ink-dark">
                       {item.name}
@@ -415,6 +425,8 @@ export default function Products() {
               </tbody>
             </table>
           </div>
+          <Pagination page={safePage} total={filtered.length} onPageChange={setPage} />
+          </>
         )}
       </section>
 

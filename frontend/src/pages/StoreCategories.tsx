@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { api, resolveStoreId } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import Pagination, { PAGE_SIZE } from '../components/Pagination'
 
 interface CategoryItem {
   id: string
@@ -17,6 +18,7 @@ export default function StoreCategories() {
   const [adding, setAdding] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [page, setPage] = useState(1)
 
   useEscapeClose(toast !== null, () => setToast(null))
 
@@ -27,6 +29,7 @@ export default function StoreCategories() {
   }, [toast])
 
   useEffect(() => {
+    setPage(1)
     void (async () => {
       const targetId = await resolveStoreId(storeSlug)
       if (!targetId) return
@@ -63,6 +66,10 @@ export default function StoreCategories() {
       setAdding(false)
     }
   }
+
+  const totalPages = Math.max(1, Math.ceil(items.length / PAGE_SIZE))
+  const safePage = Math.min(Math.max(1, page), totalPages)
+  const paged = items.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
 
   return (
     <div className="space-y-6">
@@ -104,7 +111,7 @@ export default function StoreCategories() {
             </tr>
           </thead>
           <tbody className="divide-y divide-silver-muted/40">
-            {items.map((c) => (
+            {paged.map((c) => (
               <tr key={c.id}>
                 <td className="py-2.5 pr-4 font-medium text-ink-dark">{c.name}</td>
                 <td className="py-2.5 text-text-muted">{c.total_quantity ?? 0}</td>
@@ -112,6 +119,7 @@ export default function StoreCategories() {
             ))}
           </tbody>
         </table>
+        <Pagination page={safePage} total={items.length} onPageChange={setPage} />
       </section>
 
       {toast ? (

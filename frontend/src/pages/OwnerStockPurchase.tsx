@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type OwnerSummary } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import Pagination, { PAGE_SIZE } from '../components/Pagination'
 
 interface PurchaseItemRow {
   id?: string
@@ -119,6 +120,9 @@ export default function OwnerStockPurchase() {
   const [supplierForm, setSupplierForm] = useState({ prefix: '', name: '', mobile: '', alternate_number: '', address: '' })
   const [savingSupplier, setSavingSupplier] = useState(false)
   const [removeSupplier, setRemoveSupplier] = useState<Supplier | null>(null)
+  const [inventoryPage, setInventoryPage] = useState(1)
+  const [distributionsPage, setDistributionsPage] = useState(1)
+  const [suppliersPage, setSuppliersPage] = useState(1)
 
   useEscapeClose(addSupplierOpen, () => setAddSupplierOpen(false))
   useEscapeClose(removeSupplier !== null, () => setRemoveSupplier(null))
@@ -203,7 +207,7 @@ export default function OwnerStockPurchase() {
           })),
         }),
       })
-      setToast(`Invoice ${invoiceNo.trim()} added to Owner Inventory.`)
+      setToast(`Invoice ${invoiceNo.trim()} added to My Inventory.`)
       setSupplierName('')
       setInvoiceNo('')
       setInvoiceAmount('')
@@ -280,7 +284,7 @@ export default function OwnerStockPurchase() {
     if (!deletePurchase) return
     try {
       await api(`/api/v1/owner-purchases/${deletePurchase.id}`, { method: 'DELETE' })
-      setToast(`Invoice ${deletePurchase.invoice_no ?? ''} deleted from Owner Inventory.`)
+      setToast(`Invoice ${deletePurchase.invoice_no ?? ''} deleted from My Inventory.`)
       setDeletePurchase(null)
       await refresh()
     } catch (err) {
@@ -334,9 +338,22 @@ export default function OwnerStockPurchase() {
     }
   }
 
+  useEffect(() => {
+    setInventoryPage(1)
+    setDistributionsPage(1)
+    setSuppliersPage(1)
+  }, [tab])
+
+  const safeInventoryPage = Math.min(inventoryPage, Math.max(1, Math.ceil(purchases.length / PAGE_SIZE)))
+  const pagedPurchases = purchases.slice((safeInventoryPage - 1) * PAGE_SIZE, safeInventoryPage * PAGE_SIZE)
+  const safeDistributionsPage = Math.min(distributionsPage, Math.max(1, Math.ceil(distributions.length / PAGE_SIZE)))
+  const pagedDistributions = distributions.slice((safeDistributionsPage - 1) * PAGE_SIZE, safeDistributionsPage * PAGE_SIZE)
+  const safeSuppliersPage = Math.min(suppliersPage, Math.max(1, Math.ceil(suppliers.length / PAGE_SIZE)))
+  const pagedSuppliers = suppliers.slice((safeSuppliersPage - 1) * PAGE_SIZE, safeSuppliersPage * PAGE_SIZE)
+
   const tabs = [
     { key: 'add' as const, label: 'Add Stock Purchase' },
-    { key: 'inventory' as const, label: 'Owner Inventory' },
+    { key: 'inventory' as const, label: 'My Inventory' },
     { key: 'distributions' as const, label: 'Distributions' },
     { key: 'suppliers' as const, label: 'Suppliers' },
   ]
@@ -511,9 +528,9 @@ export default function OwnerStockPurchase() {
             </thead>
             <tbody className="divide-y divide-silver-muted/40">
               {purchases.length === 0 ? (
-                <tr><td colSpan={11} className="py-6 text-center text-text-muted">{loading ? 'Loading…' : 'No owner stock purchases yet. Add one from "Add Stock Purchase".'}</td></tr>
+                <tr><td colSpan={11} className="py-6 text-center text-text-muted">{loading ? 'Loading…' : 'No stock purchases yet. Add one from Add Stock Purchase.'}</td></tr>
               ) : (
-                purchases.map((p) => (
+                pagedPurchases.map((p) => (
                   <tr key={p.id}>
                     <td className="py-2.5 pr-4 font-medium text-ink-dark">{p.invoice_no || p.id}</td>
                     <td className="py-2.5 pr-4">{p.supplier_name || '—'}</td>
@@ -537,6 +554,7 @@ export default function OwnerStockPurchase() {
               )}
             </tbody>
           </table>
+          <Pagination page={safeInventoryPage} total={purchases.length} onPageChange={setInventoryPage} />
         </section>
       ) : null}
 
@@ -556,7 +574,7 @@ export default function OwnerStockPurchase() {
               {distributions.length === 0 ? (
                 <tr><td colSpan={5} className="py-6 text-center text-text-muted">{loading ? 'Loading…' : 'No distributions yet.'}</td></tr>
               ) : (
-                distributions.map((d) => (
+                pagedDistributions.map((d) => (
                   <tr key={d.id}>
                     <td className="py-2.5 pr-4 font-medium text-ink-dark">{d.invoice_no || '—'}</td>
                     <td className="py-2.5 pr-4">{d.store_name || stores.find((s) => s.id === d.store_id)?.name || '—'}</td>
@@ -568,6 +586,7 @@ export default function OwnerStockPurchase() {
               )}
             </tbody>
           </table>
+          <Pagination page={safeDistributionsPage} total={distributions.length} onPageChange={setDistributionsPage} />
         </section>
       ) : null}
 
@@ -585,7 +604,7 @@ export default function OwnerStockPurchase() {
               <tbody className="divide-y divide-silver-muted/40">
                 {suppliers.length === 0 ? (
                   <tr><td colSpan={4} className="py-6 text-center text-text-muted">{loading ? 'Loading…' : 'No suppliers yet. Add one with "+ Add Supplier".'}</td></tr>
-                ) : suppliers.map((s) => (
+                ) : pagedSuppliers.map((s) => (
                   <tr key={s.id}>
                     <td className="py-2.5 pr-4 font-medium text-ink-dark">{s.prefix ? `${s.prefix} ` : ''}{s.name}</td>
                     <td className="py-2.5 pr-4">{s.mobile || '—'}</td>
@@ -598,6 +617,7 @@ export default function OwnerStockPurchase() {
               </tbody>
             </table>
           </div>
+          <Pagination page={safeSuppliersPage} total={suppliers.length} onPageChange={setSuppliersPage} />
         </section>
       ) : null}
 
@@ -730,7 +750,7 @@ export default function OwnerStockPurchase() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-dark/40 backdrop-blur-sm p-4" onClick={() => setDeletePurchase(null)}>
           <div className="w-full max-w-md rounded-2xl border border-white/80 bg-white/95 backdrop-blur-xl p-6 shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-lg font-bold text-ink-dark">Are You Sure To Delete This Invoice?</h2>
-            <p className="text-sm text-text-muted">Invoice {deletePurchase.invoice_no || deletePurchase.id} will be deleted from the Owner Inventory.</p>
+            <p className="text-sm text-text-muted">Invoice {deletePurchase.invoice_no || deletePurchase.id} will be deleted from My Inventory.</p>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setDeletePurchase(null)} className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-5 py-2 text-sm font-semibold text-white shadow-brand">No</button>
               <button type="button" onClick={() => void submitDelete()} className="rounded-xl bg-accent-coral px-5 py-2 text-sm font-semibold text-white">Yes</button>

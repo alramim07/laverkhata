@@ -4,6 +4,7 @@ import { api, resolveStoreId, type OwnerSummary } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import InvoicePaper from '../components/InvoicePaper'
 import { printInvoicePaper } from '../components/printInvoice'
+import Pagination, { PAGE_SIZE } from '../components/Pagination'
 
 interface InvoiceRow {
   id: string
@@ -397,7 +398,6 @@ export default function StoreInvoices() {
     }
   }
 
-  const INVOICES_PER_PAGE = 15
   const filteredInvoices = invoiceSearch.trim()
     ? invoices.filter((inv) => {
         const q = invoiceSearch.trim().toLowerCase()
@@ -406,20 +406,12 @@ export default function StoreInvoices() {
           .some((v) => String(v).toLowerCase().includes(q))
       })
     : invoices
-  const invoiceTotalPages = Math.max(Math.ceil(filteredInvoices.length / INVOICES_PER_PAGE), 1)
-  const safeInvoicePage = Math.min(invoicePage, invoiceTotalPages)
+  const invoiceTotalPages = Math.max(Math.ceil(filteredInvoices.length / PAGE_SIZE), 1)
+  const safeInvoicePage = Math.min(Math.max(1, invoicePage), invoiceTotalPages)
   const pagedInvoices = filteredInvoices.slice(
-    (safeInvoicePage - 1) * INVOICES_PER_PAGE,
-    safeInvoicePage * INVOICES_PER_PAGE,
+    (safeInvoicePage - 1) * PAGE_SIZE,
+    safeInvoicePage * PAGE_SIZE,
   )
-  const pageWindow = (() => {
-    const pages: Array<number | '…'> = []
-    for (let p = 1; p <= invoiceTotalPages; p++) {
-      if (p === 1 || p === invoiceTotalPages || Math.abs(p - safeInvoicePage) <= 1) pages.push(p)
-      else if (pages[pages.length - 1] !== '…') pages.push('…')
-    }
-    return pages
-  })()
 
   const matchedProduct = imeiSearch.trim()
     ? storeProducts.find(
@@ -509,7 +501,10 @@ export default function StoreInvoices() {
         </button>
         <button
           type="button"
-          onClick={() => setTab('list')}
+          onClick={() => {
+            setTab('list')
+            setInvoicePage(1)
+          }}
           className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
             tab === 'list'
               ? 'bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] text-white shadow-brand'
@@ -902,51 +897,7 @@ export default function StoreInvoices() {
               )}
             </tbody>
           </table>
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm font-medium text-text-muted">
-              {filteredInvoices.length === 0
-                ? 'Showing 0 of 0 invoices'
-                : `Showing ${(safeInvoicePage - 1) * INVOICES_PER_PAGE + 1}–${Math.min(safeInvoicePage * INVOICES_PER_PAGE, filteredInvoices.length)} of ${filteredInvoices.length} invoices`}
-            </p>
-            {invoiceTotalPages > 1 ? (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={safeInvoicePage <= 1}
-                  onClick={() => setInvoicePage(safeInvoicePage - 1)}
-                  className="rounded-lg border border-silver-muted bg-white px-3.5 py-1.5 text-xs font-bold text-ink-dark hover:bg-background-alt disabled:opacity-50"
-                >
-                  Previous
-                </button>
-                {pageWindow.map((p, idx) =>
-                  p === '…' ? (
-                    <span key={`ellipsis-${idx}`} className="px-1 text-sm text-text-muted">…</span>
-                  ) : (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => setInvoicePage(p)}
-                      className={`rounded-lg px-3.5 py-1.5 text-xs font-bold ${
-                        p === safeInvoicePage
-                          ? 'bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] text-white shadow-brand'
-                          : 'border border-silver-muted bg-white text-ink-dark hover:bg-background-alt'
-                      }`}
-                    >
-                      {p}
-                    </button>
-                  ),
-                )}
-                <button
-                  type="button"
-                  disabled={safeInvoicePage >= invoiceTotalPages}
-                  onClick={() => setInvoicePage(safeInvoicePage + 1)}
-                  className="rounded-lg border border-silver-muted bg-white px-3.5 py-1.5 text-xs font-bold text-ink-dark hover:bg-background-alt disabled:opacity-50"
-                >
-                  Next
-                </button>
-              </div>
-            ) : null}
-          </div>
+          <Pagination page={safeInvoicePage} total={filteredInvoices.length} onPageChange={setInvoicePage} />
         </section>
       )}
 

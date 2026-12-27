@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { api, resolveStoreId, type OwnerSummary } from '../api/client'
+import Pagination, { PAGE_SIZE } from '../components/Pagination'
 
 type Period = 'daily' | 'monthly' | 'yearly'
 
@@ -103,10 +104,9 @@ export default function SellReport() {
   }, [storeSlug])
 
   const rows = report?.rows ?? []
-  const ROWS_PER_PAGE = 30
-  const totalPages = Math.max(1, Math.ceil(rows.length / ROWS_PER_PAGE))
-  const currentPage = Math.min(page, totalPages)
-  const pagedRows = rows.slice((currentPage - 1) * ROWS_PER_PAGE, currentPage * ROWS_PER_PAGE)
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
+  const currentPage = Math.min(Math.max(1, page), totalPages)
+  const pagedRows = rows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
   const showStoreColumn = isOwnerView && storeId === 'all'
   const selectedStoreName =
     report?.store_name ||
@@ -326,25 +326,7 @@ th,td{border:1px solid #ccc;padding:8px;text-align:left} th{background:#f0f6fc}
                 </tr>
               </tfoot>
             </table>
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm text-text-muted">
-                Showing {(currentPage - 1) * ROWS_PER_PAGE + 1}–{Math.min(currentPage * ROWS_PER_PAGE, rows.length)} of {rows.length} rows
-              </p>
-              {totalPages > 1 ? (
-                <div className="flex items-center gap-2">
-                  <button type="button" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)} className="rounded-xl border border-white/80 bg-white/80 px-4 py-2 text-sm font-bold text-brand-deep disabled:opacity-50">Previous</button>
-                  {Array.from({ length: totalPages }, (_, i) => i + 1)
-                    .filter((p) => p === 1 || p === totalPages || Math.abs(p - currentPage) <= 1)
-                    .map((p, i, arr) => (
-                      <span key={p} className="flex items-center gap-2">
-                        {i > 0 && arr[i - 1] < p - 1 ? <span className="text-text-muted">…</span> : null}
-                        <button type="button" onClick={() => setPage(p)} className={`rounded-xl px-3.5 py-2 text-sm font-bold ${p === currentPage ? 'bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] text-white shadow-brand' : 'border border-white/80 bg-white/80 text-ink-dark'}`}>{p}</button>
-                      </span>
-                    ))}
-                  <button type="button" disabled={currentPage >= totalPages} onClick={() => setPage(currentPage + 1)} className="rounded-xl border border-white/80 bg-white/80 px-4 py-2 text-sm font-bold text-brand-deep disabled:opacity-50">Next</button>
-                </div>
-              ) : null}
-            </div>
+            <Pagination page={currentPage} total={rows.length} onPageChange={setPage} />
           </div>
         )}
       </section>

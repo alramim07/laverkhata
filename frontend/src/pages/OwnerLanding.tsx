@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { api, type ApiError, type OwnerSummary } from '../api/client'
 import UpgradeModal from '../components/UpgradeModal'
 import StoreReports from '../components/StoreReports'
+import Pagination, { PAGE_SIZE } from '../components/Pagination'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 
 const emptySummary: OwnerSummary = {
@@ -34,6 +35,7 @@ export default function OwnerLanding() {
   const [newStoreName, setNewStoreName] = useState('')
   const [creatingStore, setCreatingStore] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
+  const [storesPage, setStoresPage] = useState(1)
 
   useEscapeClose(addStoreOpen, () => setAddStoreOpen(false))
   useEscapeClose(toast !== null, () => setToast(null))
@@ -52,6 +54,9 @@ export default function OwnerLanding() {
   }, [summary.store_list, reportStoreId])
 
   const periodPrefix = period === 'monthly' ? "This Month's" : "Today's"
+  const storesTotalPages = Math.max(1, Math.ceil(summary.store_list.length / PAGE_SIZE))
+  const safeStoresPage = Math.min(Math.max(1, storesPage), storesTotalPages)
+  const paginatedStores = summary.store_list.slice((safeStoresPage - 1) * PAGE_SIZE, safeStoresPage * PAGE_SIZE)
 
   const [storeTitle, setStoreTitle] = useState<string>(() => {
     try {
@@ -175,6 +180,7 @@ export default function OwnerLanding() {
                 onClick={() => {
                   if (option === period) return
                   setPeriod(option)
+                  setStoresPage(1)
                   void loadSummary(option, true)
                 }}
                 className={[
@@ -241,7 +247,7 @@ export default function OwnerLanding() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-silver-muted">
-                  {summary.store_list.map((store) => (
+                  {paginatedStores.map((store) => (
                     <tr key={store.id} className="hover:bg-background-alt transition-colors">
                       <td className="py-3 pr-4 font-medium text-ink-dark">{store.name}</td>
                       <td className="py-3 pr-4 text-text-muted">{store.status}</td>
@@ -292,6 +298,7 @@ export default function OwnerLanding() {
                   ))}
                 </tbody>
               </table>
+              <Pagination page={safeStoresPage} total={summary.store_list.length} pageSize={PAGE_SIZE} onPageChange={setStoresPage} />
             </div>
           )}
         </section>

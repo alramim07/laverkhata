@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { api, resolveStoreId } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import Pagination, { PAGE_SIZE } from '../components/Pagination'
 
 interface PaymentAccount {
   id: string
@@ -22,6 +23,7 @@ export default function StorePayments() {
   const [type, setType] = useState('')
   const [saving, setSaving] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
+  const [page, setPage] = useState(1)
 
   // Edit modal state
   const [editingItem, setEditingItem] = useState<PaymentAccount | null>(null)
@@ -48,6 +50,7 @@ export default function StorePayments() {
   }, [])
 
   useEffect(() => {
+    setPage(1)
     void (async () => {
       const targetId = await resolveStoreId(storeSlug)
       if (!targetId) return
@@ -59,6 +62,10 @@ export default function StorePayments() {
   const typeOptions = [
     ...new Set([...TYPE_SUGGESTIONS, ...items.map((p) => p.type ?? '').filter(Boolean)]),
   ]
+
+  const totalPages = Math.max(1, Math.ceil(items.length / PAGE_SIZE))
+  const safePage = Math.min(Math.max(1, page), totalPages)
+  const pagedItems = items.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault()
@@ -220,7 +227,7 @@ export default function StorePayments() {
                 </td>
               </tr>
             ) : (
-              items.map((p) => (
+              pagedItems.map((p) => (
                 <tr key={p.id} className="hover:bg-white/50 transition-colors">
                   <td className="py-2.5 pr-4 font-medium text-ink-dark">{p.name}</td>
                   <td className="py-2.5 pr-4 text-text-muted">{p.account_no || '—'}</td>
@@ -248,6 +255,7 @@ export default function StorePayments() {
             )}
           </tbody>
         </table>
+        <Pagination page={safePage} total={items.length} onPageChange={setPage} />
       </section>
 
       {editingItem ? (

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { api, resolveStoreId, type OwnerSummary } from '../api/client'
+import Pagination, { PAGE_SIZE } from '../components/Pagination'
 
 interface ReturnProduct {
   id: string
@@ -21,7 +22,6 @@ interface ReturnProduct {
 }
 
 type Period = 'daily' | 'monthly' | 'yearly'
-const PER_PAGE = 25
 
 function inPeriod(dateStr: string | null | undefined, period: Period): boolean {
   if (!dateStr) return false
@@ -115,17 +115,9 @@ export default function ReturnProducts() {
     )
   }, [items, search])
 
-  const totalPages = Math.max(Math.ceil(filtered.length / PER_PAGE), 1)
-  const safePage = Math.min(page, totalPages)
-  const paged = filtered.slice((safePage - 1) * PER_PAGE, safePage * PER_PAGE)
-  const pageWindow = (() => {
-    const pages: Array<number | '…'> = []
-    for (let p = 1; p <= totalPages; p++) {
-      if (p === 1 || p === totalPages || Math.abs(p - safePage) <= 1) pages.push(p)
-      else if (pages[pages.length - 1] !== '…') pages.push('…')
-    }
-    return pages
-  })()
+  const totalPages = Math.max(Math.ceil(filtered.length / PAGE_SIZE), 1)
+  const safePage = Math.min(Math.max(1, page), totalPages)
+  const paged = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
 
   const periodLabel = period === 'daily' ? "Today's" : period === 'monthly' ? "This Month's" : "This Year's"
   const periodName = period === 'daily' ? 'Daily' : period === 'monthly' ? 'Monthly' : 'Yearly'
@@ -252,7 +244,10 @@ th,td{border:1px solid #ccc;padding:7px;text-align:left} th{background:#f0f6fc}
           <button
             key={p}
             type="button"
-            onClick={() => setPeriod(p)}
+            onClick={() => {
+              setPeriod(p)
+              setPage(1)
+            }}
             className={`rounded-xl px-5 py-2.5 text-sm font-bold capitalize ${
               period === p
                 ? 'bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] text-white shadow-brand'
@@ -379,31 +374,7 @@ th,td{border:1px solid #ccc;padding:7px;text-align:left} th{background:#f0f6fc}
                 </tbody>
               </table>
             </div>
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm font-medium text-text-muted">
-                Showing {(safePage - 1) * PER_PAGE + 1}–{Math.min(safePage * PER_PAGE, filtered.length)} of {filtered.length} return products
-              </p>
-              {totalPages > 1 ? (
-                <div className="flex items-center gap-1.5">
-                  <button type="button" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)} className="rounded-lg border border-silver-muted bg-white px-3.5 py-1.5 text-xs font-bold text-ink-dark hover:bg-background-alt disabled:opacity-50">Previous</button>
-                  {pageWindow.map((p, idx) =>
-                    p === '…' ? (
-                      <span key={`ellipsis-${idx}`} className="px-1 text-sm text-text-muted">…</span>
-                    ) : (
-                      <button
-                        key={p}
-                        type="button"
-                        onClick={() => setPage(p)}
-                        className={`rounded-lg px-3.5 py-1.5 text-xs font-bold ${p === safePage ? 'bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] text-white shadow-brand' : 'border border-silver-muted bg-white text-ink-dark hover:bg-background-alt'}`}
-                      >
-                        {p}
-                      </button>
-                    ),
-                  )}
-                  <button type="button" disabled={safePage >= totalPages} onClick={() => setPage(safePage + 1)} className="rounded-lg border border-silver-muted bg-white px-3.5 py-1.5 text-xs font-bold text-ink-dark hover:bg-background-alt disabled:opacity-50">Next</button>
-                </div>
-              ) : null}
-            </div>
+            <Pagination page={safePage} total={filtered.length} onPageChange={setPage} />
           </>
         )}
       </section>

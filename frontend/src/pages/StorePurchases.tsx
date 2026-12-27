@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { api, resolveStoreId } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import Pagination, { PAGE_SIZE } from '../components/Pagination'
 
 interface PurchaseItem {
   id: string
@@ -76,6 +77,8 @@ export default function StorePurchases() {
   const [draftRows, setDraftRows] = useState<DraftRow[]>([])
   const [viewPurchase, setViewPurchase] = useState<PurchaseItem | null>(null)
   const [toast, setToast] = useState<string | null>(null)
+  const [draftPage, setDraftPage] = useState(1)
+  const [listPage, setListPage] = useState(1)
 
   useEffect(() => {
     if (!supplierDropdownOpen) return
@@ -96,6 +99,11 @@ export default function StorePurchases() {
       setTab('confirm')
     }
   }, [searchParams])
+
+  useEffect(() => {
+    setDraftPage(1)
+    setListPage(1)
+  }, [tab, storeSlug])
 
   useEffect(() => {
     void (async () => {
@@ -192,6 +200,14 @@ export default function StorePurchases() {
       setToast(err instanceof Error ? err.message : 'Could not save purchase.')
     }
   }
+
+  const filteredPurchases = purchases.filter((p) =>
+    tab === 'confirm' ? isConfirmed(p) : !isConfirmed(p),
+  )
+  const safeDraftPage = Math.min(draftPage, Math.max(1, Math.ceil(draftRows.length / PAGE_SIZE)))
+  const pagedDraftRows = draftRows.slice((safeDraftPage - 1) * PAGE_SIZE, safeDraftPage * PAGE_SIZE)
+  const safeListPage = Math.min(listPage, Math.max(1, Math.ceil(filteredPurchases.length / PAGE_SIZE)))
+  const pagedPurchases = filteredPurchases.slice((safeListPage - 1) * PAGE_SIZE, safeListPage * PAGE_SIZE)
 
   return (
     <div className="space-y-6">
@@ -385,9 +401,9 @@ export default function StorePurchases() {
                       </td>
                     </tr>
                   ) : (
-                    draftRows.map((r, idx) => (
+                    pagedDraftRows.map((r, idx) => (
                       <tr key={r.id}>
-                        <td className="py-2 pr-3">{idx + 1}</td>
+                        <td className="py-2 pr-3">{(safeDraftPage - 1) * PAGE_SIZE + idx + 1}</td>
                         <td className="py-2 pr-3">{r.supplierName}</td>
                         <td className="py-2 pr-3">{r.invNo}</td>
                         <td className="py-2 pr-3 font-medium text-ink-dark">{r.productName}</td>
@@ -411,6 +427,7 @@ export default function StorePurchases() {
                 </tbody>
               </table>
             </div>
+            <Pagination page={safeDraftPage} total={draftRows.length} onPageChange={setDraftPage} />
 
             <button
               type="button"
@@ -433,16 +450,14 @@ export default function StorePurchases() {
               </tr>
             </thead>
             <tbody className="divide-y divide-silver-muted/40">
-              {purchases.filter((p) => (tab === 'confirm' ? isConfirmed(p) : !isConfirmed(p))).length === 0 ? (
+              {filteredPurchases.length === 0 ? (
                 <tr>
                   <td colSpan={tab === 'confirm' ? 3 : 4} className="py-6 text-center text-text-muted">
                     {tab === 'confirm' ? 'No confirmed purchases yet.' : 'No pending or rejected purchases.'}
                   </td>
                 </tr>
               ) : null}
-              {purchases
-                .filter((p) => (tab === 'confirm' ? isConfirmed(p) : !isConfirmed(p)))
-                .map((p) => (
+              {pagedPurchases.map((p) => (
                   <tr key={p.id}>
                     <td className="py-2.5 pr-4 font-medium text-ink-dark">{p.invoice_no || p.id}</td>
                     <td className="py-2.5 pr-4 text-brand-deep font-semibold capitalize">
@@ -472,6 +487,7 @@ export default function StorePurchases() {
                 ))}
             </tbody>
           </table>
+          <Pagination page={safeListPage} total={filteredPurchases.length} onPageChange={setListPage} />
         </section>
       )}
 

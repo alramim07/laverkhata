@@ -5,15 +5,62 @@
 // was offset and only a middle slice landed on the page. A fresh window
 // containing only the cloned paper has no ancestors to fight with.
 
-export function printInvoicePaper(elementId: string) {
+// Full-screen window features: size features make browsers open a new
+// window, not a tab, and availWidth/availHeight fill the usable screen.
+function fullScreenFeatures(): string {
+  return `left=0,top=0,width=${window.screen.availWidth},height=${window.screen.availHeight}`
+}
+
+function maximizeWindow(printWindow: Window) {
+  try {
+    printWindow.moveTo(0, 0)
+    printWindow.resizeTo(window.screen.availWidth, window.screen.availHeight)
+  } catch {
+    // Some browsers ignore move/resize; the open features already sized it.
+  }
+}
+
+// Write a simple standalone message (loading / error) into a print window.
+export function writeInvoicePrintMessage(printWindow: Window, title: string, message: string) {
+  if (printWindow.closed) return
+  const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+  printWindow.document.open()
+  printWindow.document.write(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>${esc(title)}</title>
+<style>body{font-family:Arial,sans-serif;margin:0;padding:48px;color:#1f2937}h1{font-size:20px}p{font-size:14px}</style>
+</head>
+<body><h1>${esc(title)}</h1><p>${esc(message)}</p></body>
+</html>`)
+  printWindow.document.close()
+}
+
+// Open the full-screen print window synchronously (call this directly in a
+// click handler, before any await) so popup blockers allow it, then fetch
+// the invoice and hand this window to printInvoicePaper.
+export function openInvoicePrintWindow(): Window | null {
+  const printWindow = window.open('', '_blank', fullScreenFeatures())
+  if (!printWindow) return null
+  maximizeWindow(printWindow)
+  writeInvoicePrintMessage(printWindow, 'Invoice', 'Loading invoice...')
+  printWindow.focus()
+  return printWindow
+}
+
+export function printInvoicePaper(elementId: string, existingWindow?: Window | null) {
   const host = document.getElementById(elementId)
   if (!host) return
   const paper = host.classList.contains('invoice-paper')
     ? host
     : host.querySelector<HTMLElement>('.invoice-paper') ?? host
 
-  // Size features make browsers open a new window, not a tab.
-  const printWindow = window.open('', '_blank', 'width=900,height=1100')
+  const printWindow =
+    existingWindow && !existingWindow.closed
+      ? existingWindow
+      : window.open('', '_blank', fullScreenFeatures())
+  if (printWindow) maximizeWindow(printWindow)
   if (!printWindow) {
     // Popup blocked: fall back to the in-place print stylesheet.
     host.classList.add('invoice-printing')

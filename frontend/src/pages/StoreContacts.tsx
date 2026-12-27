@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { api, resolveStoreId } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import InvoicePaper, { type InvoicePaperData } from '../components/InvoicePaper'
+import {
+  openInvoicePrintWindow,
+  printInvoicePaper,
+  writeInvoicePrintMessage,
+} from '../components/printInvoice'
 
 interface ContactItem {
   id: string
@@ -16,6 +23,73 @@ interface ContactItem {
   quantity?: number
   total_amount?: string | number
   due_amount?: string | number
+  invoices?: Array<{ id: string; invoice_number?: string | null; invoice_no?: string | null }>
+}
+
+// Invoice show response, same shape StoreInvoices maps into InvoicePaper.
+interface InvoicePreview {
+  invoice_number?: string
+  invoice_no?: string
+  customer_name?: string | null
+  customer_number?: string | null
+  customer_address?: string | null
+  discount_amount?: string | number
+  warranty_months?: string | number
+  created_at?: string
+  store_retail_address?: string | null
+  store_email?: string | null
+  store_phone?: string | null
+  store?: {
+    name?: string
+    retail_address?: string | null
+    email?: string | null
+    phone?: string | null
+  } | null
+  customer?: { name?: string; mobile?: string | null; address?: string | null } | null
+  items?: Array<{
+    product_name?: string
+    variant_name?: string | null
+    imei?: string | null
+    quantity?: number
+    unit_price?: string | number
+  }>
+  payments?: Array<{ method?: string; amount?: string | number }>
+}
+
+function readCompanyLogo(): string | null {
+  try {
+    const raw = localStorage.getItem('laverkhata.settings')
+    const parsed = raw ? (JSON.parse(raw) as { logoPreview?: string | null }) : null
+    return parsed?.logoPreview || null
+  } catch {
+    return null
+  }
+}
+
+// Fallback store contact from locally saved settings, same as StoreInvoices;
+// the invoice show response fields take priority when present.
+function readLocalStoreContact(): { name?: string; retailAddress: string; email: string; phone: string } {
+  const empty = { retailAddress: '', email: '', phone: '' }
+  try {
+    const raw = localStorage.getItem('laverkhata.settings')
+    if (!raw) return empty
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const pick = (...keys: string[]): string => {
+      for (const key of keys) {
+        const value = parsed[key]
+        if (typeof value === 'string' && value.trim()) return value.trim()
+      }
+      return ''
+    }
+    return {
+      name: pick('storeName', 'store_name', 'companyName', 'company_name') || undefined,
+      retailAddress: pick('retailAddress', 'retail_address', 'storeRetailAddress', 'store_retail_address', 'address'),
+      email: pick('email', 'storeEmail', 'store_email', 'companyEmail'),
+      phone: pick('phone', 'storePhone', 'store_phone', 'mobile', 'contactNumber', 'contact_number'),
+    }
+  } catch {
+    return empty
+  }
 }
 
 export default function StoreContacts() {
@@ -66,8 +140,13 @@ export default function StoreContacts() {
 
   const [suppliers, setSuppliers] = useState<ContactItem[]>([])
   const [customers, setCustomers] = useState<ContactItem[]>([])
+  const [page, setPage] = useState(1)
+  const PAGE_SIZE = 25
+  useEffect(() => { setPage(1) }, [tab])
   const [brands, setBrands] = useState<Array<{ id: string; name: string }>>([])
   const [toast, setToast] = useState<string | null>(null)
+  const [printInvoiceData, setPrintInvoiceData] = useState<InvoicePaperData | null>(null)
+  const [openingInvoiceId, setOpeningInvoiceId] = useState<string | null>(null)
 
   useEscapeClose(brandDropdownOpen, () => setBrandDropdownOpen(false))
   useEscapeClose(toast !== null, () => setToast(null))
@@ -160,6 +239,101 @@ export default function StoreContacts() {
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Failed to save contact.')
     }
+  }
+
+  const listRows = tab === 'suppliers' ? suppliers : customers
+  const totalPages = Math.max(1, Math.ceil(listRows.length / PAGE_SIZE))
+  const safePage = Math.min(page, totalPages)
+  const pagedRows = listRows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+  const pageNumbers = Array.from({ length: totalPages }, (_, i) => i + 1).filter(
+    (n) => n === 1 || n === totalPages || Math.abs(n - safePage) <= 2,
+  )
+
+  // Open one invoice in a new full-screen window with the print dialog.
+  // The window is opened synchronously in the click handler, before the
+  // async fetch, so popup blockers allow it; it shows a loading message
+  // until the invoice paper is written into it.
+  async function openInvoice(invoiceId: string) {
+    if (!storeId) {
+      setToast('Store is still loading. Please try again.')
+      return
+    }
+    const printWindow = openInvoicePrintWindow()
+    if (!printWindow) {
+      setToast('Please allow pop-ups to open the invoice.')
+    }
+    setOpeningInvoiceId(invoiceId)
+    try {
+      const res = await api<{ data?: InvoicePreview } | InvoicePreview>(
+        `/api/v1/invoices/${invoiceId}?store_id=${encodeURIComponent(storeId)}`,
+      )
+      const preview = (res as { data?: InvoicePreview }).data ?? (res as InvoicePreview)
+      const localStore = readLocalStoreContact()
+      const storeDisplayName = (storeSlug || 'Store')
+        .split('-')
+        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(' ')
+      // Same invoice-to-InvoicePaper mapping as the StoreInvoices preview modal.
+      const data: InvoicePaperData = {
+        storeName: preview.store?.name || localStore.name || storeDisplayName,
+        retailAddress: preview.store_retail_address || preview.store?.retail_address || localStore.retailAddress,
+        email: preview.store_email || preview.store?.email || localStore.email,
+        phone: preview.store_phone || preview.store?.phone || localStore.phone,
+        logoUrl: readCompanyLogo(),
+        customerName: preview.customer?.name || preview.customer_name || '',
+        customerMobile: preview.customer?.mobile || preview.customer_number || '',
+        customerAddress: preview.customer?.address || preview.customer_address || '',
+        date: (preview.created_at ? new Date(preview.created_at) : new Date())
+          .toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+          .replace(/ /g, '-'),
+        receiptNo: preview.invoice_number || preview.invoice_no || '',
+        salesPerson: storeDisplayName,
+        items: (preview.items ?? []).map((item, idx) => ({
+          brand: '',
+          description: item.product_name || 'Product',
+          color: item.variant_name || '',
+          imei: item.imei || '',
+          qty: item.quantity ?? 1,
+          price: Number(item.unit_price) || 0,
+          discount: idx === 0 ? Number(preview.discount_amount) || 0 : 0,
+        })),
+        remarks: '',
+        warrantyMonths: Number(preview.warranty_months) || 0,
+        payments: (preview.payments ?? []).map((p) => ({
+          label: p.method === 'cash' ? 'Cash' : p.method || 'Cash',
+          amount: Number(p.amount) || 0,
+        })),
+      }
+      // Render the paper offscreen in this page, then clone it into the
+      // already-open full-screen window (flushSync so the DOM exists now).
+      flushSync(() => setPrintInvoiceData(data))
+      printInvoicePaper('customer-invoice-paper', printWindow)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not load invoice.'
+      setToast(message)
+      if (printWindow && !printWindow.closed) {
+        writeInvoicePrintMessage(printWindow, 'Invoice', message)
+      }
+    } finally {
+      setOpeningInvoiceId(null)
+    }
+  }
+
+  function printAll() {
+    const esc = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    const isCust = tab === 'customers'
+    const head = isCust
+      ? '<th>Name</th><th>Mobile</th><th>Invoice</th><th>Product Name/Model</th><th>Quantity</th><th>Total Amount</th><th>Due Amount</th>'
+      : '<th>Name</th><th>Mobile</th><th>Address</th>'
+    const invoiceNumbers = (c: ContactItem) =>
+      (c.invoices ?? []).map((inv) => inv.invoice_number || inv.invoice_no || inv.id).join(', ') || '—'
+    const body = listRows.map((c) => isCust
+      ? `<tr><td>${esc(c.name)}</td><td>${esc(c.mobile)}</td><td>${esc(invoiceNumbers(c))}</td><td>${esc(c.product_name || '—')}</td><td>${esc(c.quantity ?? c.purchases_count ?? 0)}</td><td>${esc(c.total_amount ?? '0.00')}</td><td>${(Number(c.due_amount ?? 0) || 0).toFixed(2)}</td></tr>`
+      : `<tr><td>${esc(c.name)}</td><td>${esc(c.mobile)}</td><td>${esc(c.address || c.alternate_number || '—')}</td></tr>`).join('')
+    const w = window.open('', '_blank', `left=0,top=0,width=${window.screen.availWidth},height=${window.screen.availHeight}`)
+    if (!w) { window.print(); return }
+    w.document.write(`<html><head><title>${isCust ? 'Customer List' : 'Supplier List'}</title><style>body{font-family:Arial,sans-serif;padding:24px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{border-bottom:1px solid #ddd;padding:8px;text-align:left}</style></head><body><h2>${isCust ? 'Customer List' : 'Supplier List'}</h2><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></body></html>`)
+    w.document.close(); w.focus(); setTimeout(() => { w.print() }, 300)
   }
 
   return (
@@ -361,7 +535,7 @@ export default function StoreContacts() {
             </h2>
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={printAll}
               className="rounded-lg border border-white/80 bg-white/80 px-3 py-1.5 text-xs font-semibold text-brand-deep"
             >
               Print / PDF
@@ -375,6 +549,7 @@ export default function StoreContacts() {
                   <th className="pb-2 pr-4">Mobile</th>
                   {tab === 'customers' ? (
                     <>
+                      <th className="pb-2 pr-4">Invoice</th>
                       <th className="pb-2 pr-4">Product Name/Model</th>
                       <th className="pb-2 pr-4">Quantity</th>
                       <th className="pb-2 pr-4">Total Amount</th>
@@ -386,19 +561,42 @@ export default function StoreContacts() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-silver-muted/40">
-                {(tab === 'suppliers' ? suppliers : customers).length === 0 ? (
+                {listRows.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-6 text-center text-text-muted">
+                    <td colSpan={tab === 'customers' ? 7 : 3} className="py-6 text-center text-text-muted">
                       {tab === 'suppliers' ? 'No suppliers found.' : 'No customers found.'}
                     </td>
                   </tr>
                 ) : null}
-                {(tab === 'suppliers' ? suppliers : customers).map((c) => (
+                {pagedRows.map((c) => (
                   <tr key={c.id}>
                     <td className="py-2.5 pr-4 font-medium text-ink-dark">{c.name}</td>
                     <td className="py-2.5 pr-4 text-text-muted">{c.mobile}</td>
                     {tab === 'customers' ? (
                       <>
+                        <td className="py-2.5 pr-4">
+                          {(c.invoices ?? []).length === 0 ? (
+                            <span className="text-text-muted">—</span>
+                          ) : (
+                            <span className="flex max-w-[220px] flex-wrap gap-x-2 gap-y-1">
+                              {(c.invoices ?? []).map((inv) => {
+                                const number = inv.invoice_number || inv.invoice_no || inv.id
+                                return (
+                                  <button
+                                    key={inv.id}
+                                    type="button"
+                                    title={`Open invoice ${number}`}
+                                    disabled={openingInvoiceId !== null}
+                                    onClick={() => void openInvoice(inv.id)}
+                                    className="break-all text-left font-medium text-brand-deep underline decoration-brand-primary/40 underline-offset-2 hover:text-brand-primary disabled:opacity-50"
+                                  >
+                                    {number}
+                                  </button>
+                                )
+                              })}
+                            </span>
+                          )}
+                        </td>
                         <td className="py-2.5 pr-4 text-text-muted">{c.product_name || '—'}</td>
                         <td className="py-2.5 pr-4 text-text-muted">{c.quantity ?? c.purchases_count ?? 0}</td>
                         <td className="py-2.5 pr-4 font-medium text-ink-dark">{c.total_amount ?? '0.00'}</td>
@@ -418,8 +616,43 @@ export default function StoreContacts() {
               </tbody>
             </table>
           </div>
+          {listRows.length > 0 ? (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-text-muted">Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, listRows.length)} of {listRows.length}</p>
+              {totalPages > 1 ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button type="button" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)} className="rounded-lg border border-white/80 bg-white/80 px-3 py-1.5 text-xs font-semibold text-brand-deep disabled:opacity-40">Previous</button>
+                  {pageNumbers.map((n, i) => (
+                    <span key={n} className="flex items-center gap-1.5">
+                      {i > 0 && n - pageNumbers[i - 1] > 1 ? <span className="text-xs text-text-muted">…</span> : null}
+                      <button type="button" onClick={() => setPage(n)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${n === safePage ? 'bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] text-white' : 'border border-white/80 bg-white/80 text-brand-deep'}`}>{n}</button>
+                    </span>
+                  ))}
+                  <button type="button" disabled={safePage >= totalPages} onClick={() => setPage(safePage + 1)} className="rounded-lg border border-white/80 bg-white/80 px-3 py-1.5 text-xs font-semibold text-brand-deep disabled:opacity-40">Next</button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </section>
       )}
+
+      {/* Offscreen invoice paper cloned into the full-screen print window
+          when an invoice number in the Customer List is clicked. */}
+      {printInvoiceData ? (
+        <div
+          id="customer-invoice-paper"
+          aria-hidden="true"
+          style={{
+            position: 'fixed',
+            left: '-10000px',
+            top: 0,
+            width: '900px',
+            pointerEvents: 'none',
+          }}
+        >
+          <InvoicePaper data={printInvoiceData} />
+        </div>
+      ) : null}
     </div>
   )
 }

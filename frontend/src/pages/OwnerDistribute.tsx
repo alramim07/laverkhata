@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type OwnerSummary } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import Pagination, { PAGE_SIZE } from '../components/Pagination'
 
 interface PurchaseItemRow {
   id?: string
@@ -60,6 +61,8 @@ export default function OwnerDistribute() {
   const [loading, setLoading] = useState(true)
   const [toast, setToast] = useState<string | null>(null)
   const [historySearch, setHistorySearch] = useState('')
+  const [pendingPage, setPendingPage] = useState(1)
+  const [historyPage, setHistoryPage] = useState(1)
 
   // Distribute modal
   const [distributePurchase, setDistributePurchase] = useState<OwnerPurchase | null>(null)
@@ -232,6 +235,20 @@ export default function OwnerDistribute() {
       )
     })
 
+  useEffect(() => {
+    setPendingPage(1)
+    setHistoryPage(1)
+  }, [tab])
+
+  useEffect(() => {
+    setHistoryPage(1)
+  }, [historySearch])
+
+  const safePendingPage = Math.min(pendingPage, Math.max(1, Math.ceil(pending.length / PAGE_SIZE)))
+  const pagedPending = pending.slice((safePendingPage - 1) * PAGE_SIZE, safePendingPage * PAGE_SIZE)
+  const safeHistoryPage = Math.min(historyPage, Math.max(1, Math.ceil(history.length / PAGE_SIZE)))
+  const pagedHistory = history.slice((safeHistoryPage - 1) * PAGE_SIZE, safeHistoryPage * PAGE_SIZE)
+
   const tabs = [
     { key: 'pending' as const, label: `Pending Distribution (${pending.length})` },
     { key: 'history' as const, label: 'Distribution History' },
@@ -245,7 +262,7 @@ export default function OwnerDistribute() {
         </p>
         <h1 className="mt-1 text-3xl font-bold text-ink-dark">Distribute</h1>
         <p className="mt-1 text-sm text-text-muted">
-          Distribute products from invoices in the Owner Inventory to your stores.
+          Distribute products from invoices in My Inventory to your stores.
         </p>
       </div>
 
@@ -303,7 +320,7 @@ export default function OwnerDistribute() {
                   </td>
                 </tr>
               ) : (
-                pending.map((p) => (
+                pagedPending.map((p) => (
                   <tr key={p.id}>
                     <td className="py-2.5 pr-4 font-medium text-ink-dark">{p.invoice_no || p.id}</td>
                     <td className="py-2.5 pr-4">{p.supplier_name || '—'}</td>
@@ -326,6 +343,7 @@ export default function OwnerDistribute() {
               )}
             </tbody>
           </table>
+          <Pagination page={safePendingPage} total={pending.length} onPageChange={setPendingPage} />
         </section>
       ) : null}
 
@@ -357,7 +375,7 @@ export default function OwnerDistribute() {
                     </td>
                   </tr>
                 ) : (
-                  history.map((d) => (
+                  pagedHistory.map((d) => (
                     <tr key={d.id}>
                       <td className="py-2.5 pr-4 font-medium text-ink-dark">{d.invoice_no || '—'}</td>
                       <td className="py-2.5 pr-4">{d.store_name || stores.find((s) => s.id === d.store_id)?.name || '—'}</td>
@@ -370,6 +388,7 @@ export default function OwnerDistribute() {
               </tbody>
             </table>
           </div>
+          <Pagination page={safeHistoryPage} total={history.length} onPageChange={setHistoryPage} />
         </section>
       ) : null}
 

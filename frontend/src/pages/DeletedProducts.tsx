@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, type OwnerSummary } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import Pagination, { PAGE_SIZE } from '../components/Pagination'
 
 interface DeletedProduct {
   id: string
@@ -26,6 +27,7 @@ export default function DeletedProducts() {
   const [message, setMessage] = useState<string | null>(null)
   const [restoreTarget, setRestoreTarget] = useState<DeletedProduct | null>(null)
   const [restoring, setRestoring] = useState(false)
+  const [page, setPage] = useState(1)
 
   useEscapeClose(restoreTarget !== null, () => setRestoreTarget(null))
 
@@ -72,6 +74,10 @@ export default function DeletedProducts() {
     }
   }
 
+  const totalPages = Math.max(1, Math.ceil(products.length / PAGE_SIZE))
+  const safePage = Math.min(Math.max(1, page), totalPages)
+  const paged = products.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -86,6 +92,7 @@ export default function DeletedProducts() {
           <select
             value={storeId}
             onChange={(e) => {
+              setPage(1)
               setStoreId(e.target.value)
               void load(e.target.value)
             }}
@@ -117,6 +124,7 @@ export default function DeletedProducts() {
             <p className="mt-1 text-sm text-text-muted">When anyone deletes a product from a store, it will appear here.</p>
           </div>
         ) : (
+          <>
           <div className="overflow-x-auto">
             <table className="min-w-full text-left text-sm">
               <thead className="border-b border-silver-muted/60 text-text-muted">
@@ -132,7 +140,7 @@ export default function DeletedProducts() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-silver-muted/40">
-                {products.map((item) => (
+                {paged.map((item) => (
                   <tr key={`${item.store_id}-${item.id}`} className="hover:bg-white/50 transition-colors">
                     <td className="py-3 pr-4 font-medium text-ink-dark">
                       {item.name}
@@ -173,6 +181,8 @@ export default function DeletedProducts() {
               </tbody>
             </table>
           </div>
+          <Pagination page={safePage} total={products.length} onPageChange={setPage} />
+          </>
         )}
       </section>
 

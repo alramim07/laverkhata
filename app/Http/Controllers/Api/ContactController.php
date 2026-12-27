@@ -63,6 +63,14 @@ final class ContactController extends Controller
                 'total_amount' => number_format((float) ($customer->invoices_sum_total_amount ?? 0), 2, '.', ''),
                 'due_amount' => number_format($dueAmount, 2, '.', ''),
                 'purchases_count' => (int) $customer->invoices_count,
+                // All invoices for this customer in the current store scope,
+                // latest first (same eager-loaded, tenant-scoped collection
+                // the aggregates above use). Additive field: existing
+                // response keys are unchanged.
+                'invoices' => $customer->invoices->map(static fn ($invoice): array => [
+                    'id' => $invoice->id,
+                    'invoice_number' => $invoice->invoice_number,
+                ])->values()->all(),
             ];
         })->values();
 

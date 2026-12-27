@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { api, resolveStoreId } from '../api/client'
+import Pagination, { PAGE_SIZE } from '../components/Pagination'
 
 interface WarrantyItem {
   id?: string
@@ -42,8 +43,10 @@ export default function StoreWarranties() {
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'available' | 'unavailable'>('all')
   const [loading, setLoading] = useState(true)
+  const [page, setPage] = useState(1)
 
   useEffect(() => {
+    setPage(1)
     void (async () => {
       setLoading(true)
       const targetId = await resolveStoreId(storeSlug)
@@ -84,6 +87,10 @@ export default function StoreWarranties() {
     })
   }, [items, search, statusFilter])
 
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const safePage = Math.min(Math.max(1, page), totalPages)
+  const paged = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+
   return (
     <div className="space-y-6">
       <div>
@@ -99,13 +106,13 @@ export default function StoreWarranties() {
           <input
             type="text"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setPage(1) }}
             placeholder="Search by Receipt No, Product, IMEI or Customer"
             className="min-w-[260px] flex-1 rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
           />
           <select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'all' | 'available' | 'unavailable')}
+            onChange={(e) => { setStatusFilter(e.target.value as 'all' | 'available' | 'unavailable'); setPage(1) }}
             className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm font-semibold text-ink-dark outline-none focus:border-brand-primary"
           >
             <option value="all">All Status</option>
@@ -118,6 +125,7 @@ export default function StoreWarranties() {
               onClick={() => {
                 setSearch('')
                 setStatusFilter('all')
+                setPage(1)
               }}
               className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm font-bold text-ink-dark hover:bg-white"
             >
@@ -155,10 +163,10 @@ export default function StoreWarranties() {
                   </td>
                 </tr>
               ) : (
-                filtered.map((item, idx) => {
+                paged.map((item, idx) => {
                   const available = isAvailable(item)
                   return (
-                    <tr key={item.id || `${item.invoice_number || item.receipt_no || 'warranty'}-${idx}`} className="hover:bg-white/50 transition-colors">
+                    <tr key={item.id || `${item.invoice_number || item.receipt_no || 'warranty'}-${(safePage - 1) * PAGE_SIZE + idx}`} className="hover:bg-white/50 transition-colors">
                       <td className="py-2.5 pr-4 font-medium text-ink-dark">
                         {item.product_name || item.model || '—'}
                         {item.brand ? <span className="block text-xs text-text-muted">{item.brand}</span> : null}
@@ -189,6 +197,7 @@ export default function StoreWarranties() {
             </tbody>
           </table>
         </div>
+        <Pagination page={safePage} total={filtered.length} onPageChange={setPage} />
       </section>
     </div>
   )

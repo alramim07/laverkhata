@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, type OwnerSummary } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import Pagination, { PAGE_SIZE } from '../components/Pagination'
 
 interface ManagerItem {
   id: string
@@ -57,6 +58,7 @@ export default function Settings() {
   const [mgrUsername, setMgrUsername] = useState('')
   const [mgrEmail, setMgrEmail] = useState('')
   const [mgrPassword, setMgrPassword] = useState('')
+  const [managersPage, setManagersPage] = useState(1)
 
   // 5. SMS Settings
   const [smsEnabled, setSmsEnabled] = useState(false)
@@ -497,6 +499,10 @@ export default function Settings() {
     }
   }
 
+  const managersTotalPages = Math.max(1, Math.ceil(managers.length / PAGE_SIZE))
+  const safeManagersPage = Math.min(Math.max(1, managersPage), managersTotalPages)
+  const paginatedManagers = managers.slice((safeManagersPage - 1) * PAGE_SIZE, safeManagersPage * PAGE_SIZE)
+
   return (
     <div className="space-y-6">
       <div>
@@ -831,7 +837,7 @@ export default function Settings() {
                   </td>
                 </tr>
               ) : (
-                managers.map((m) => (
+                paginatedManagers.map((m) => (
                   <tr key={m.id}>
                     <td className="py-3 pr-4 font-medium text-ink-dark">{m.name}</td>
                     <td className="py-3 pr-4 text-text-muted">{m.email}</td>
@@ -857,6 +863,7 @@ export default function Settings() {
               )}
             </tbody>
           </table>
+          <Pagination page={safeManagersPage} total={managers.length} pageSize={PAGE_SIZE} onPageChange={setManagersPage} />
           </div>
         </div>
       </section>
