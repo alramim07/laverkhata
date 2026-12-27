@@ -187,7 +187,7 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
                   Customer List
                 </NavLink>
                 <NavLink
-                  to={`${base}/contacts?tab=add`}
+                  to={`${base}/contacts?tab=suppliers`}
                   onClick={() => setMobileOpen(false)}
                   className={[
                     'block rounded-lg px-3 py-2 text-sm font-bold transition-all',

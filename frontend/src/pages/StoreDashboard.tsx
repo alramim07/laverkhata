@@ -57,6 +57,7 @@ export default function StoreDashboard() {
     })()
   }, [storeSlug])
 
+  const isManager = localStorage.getItem('laverkhata.role') === 'manager'
   const month = data.this_month ?? {}
   const year = data.this_year ?? {}
 
@@ -71,12 +72,14 @@ export default function StoreDashboard() {
             {data.store?.name || storeSlug || 'Store Overview'}
           </h1>
         </div>
-        <Link
-          to="/"
-          className="inline-flex items-center rounded-xl border border-white/80 bg-white/75 px-4 py-2 text-sm font-semibold text-brand-deep hover:bg-white transition"
-        >
-          ← Back to Owner Dashboard
-        </Link>
+        {!isManager && (
+          <Link
+            to="/"
+            className="inline-flex items-center rounded-xl border border-white/80 bg-white/75 px-4 py-2 text-sm font-semibold text-brand-deep hover:bg-white transition"
+          >
+            ← Back to Owner Dashboard
+          </Link>
+        )}
       </div>
 
       {loading ? (

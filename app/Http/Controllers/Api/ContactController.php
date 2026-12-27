@@ -122,9 +122,13 @@ final class ContactController extends Controller
         $this->authorize('viewAny', Supplier::class);
 
         $user = $request->user();
+        // Manager rows may have a null owner_id (older records): fall back to
+        // the owner of the manager's store so the shared list still loads.
         $ownerId = $user instanceof Owner
             ? $user->id
-            : ($user instanceof Manager ? $user->owner_id : abort(403));
+            : ($user instanceof Manager
+                ? ($user->owner_id ?? Store::query()->find($user->store_id)?->owner_id ?? abort(403))
+                : abort(403));
 
         // Suppliers are shared owner-wide across all stores: no store filter,
         // and any store_id query param is ignored.

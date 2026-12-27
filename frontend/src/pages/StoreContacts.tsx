@@ -20,7 +20,7 @@ interface ContactItem {
 
 export default function StoreContacts() {
   const { storeSlug } = useParams<{ storeSlug: string }>()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const isManager = localStorage.getItem('laverkhata.role') === 'manager'
   const [storeId, setStoreId] = useState('')
   const [tab, setTab] = useState<'add' | 'suppliers' | 'customers'>(() => {
@@ -72,25 +72,47 @@ export default function StoreContacts() {
   useEscapeClose(brandDropdownOpen, () => setBrandDropdownOpen(false))
   useEscapeClose(toast !== null, () => setToast(null))
 
+  async function loadSuppliers() {
+    // Suppliers are shared owner-wide: load them without a store id so the
+    // list works for managers even if store resolution is still pending.
+    try {
+      const sup = await api<{ data?: ContactItem[] } | ContactItem[]>('/api/v1/suppliers')
+      setSuppliers(Array.isArray(sup) ? sup : (sup.data ?? []))
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to load suppliers.')
+    }
+  }
+
   useEffect(() => {
+    void loadSuppliers()
     void (async () => {
       try {
         const targetId = await resolveStoreId(storeSlug)
         if (!targetId) return
         setStoreId(targetId)
-        const [sup, cus, br] = await Promise.all([
-          api<{ data?: ContactItem[] } | ContactItem[]>(`/api/v1/suppliers?store_id=${targetId}`).catch(() => []),
+        const [cus, br] = await Promise.all([
           api<{ data?: ContactItem[] } | ContactItem[]>(`/api/v1/customers?store_id=${targetId}`).catch(() => []),
           api<{ data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>>(`/api/v1/brands?store_id=${targetId}`).catch(() => []),
         ])
-        setSuppliers(Array.isArray(sup) ? sup : (sup.data ?? []))
         setCustomers(Array.isArray(cus) ? cus : (cus.data ?? []))
         setBrands(Array.isArray(br) ? br : (br.data ?? []))
       } catch {
         // ignore
       }
     })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storeSlug])
+
+  // Refresh the supplier list whenever the Supplier List tab is opened.
+  useEffect(() => {
+    if (tab === 'suppliers') void loadSuppliers()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab])
+
+  function switchTab(t: 'add' | 'suppliers' | 'customers') {
+    setTab(t)
+    setSearchParams({ tab: t })
+  }
 
   function handleMobileChange(val: string) {
     setMobile(val)
@@ -100,15 +122,15 @@ export default function StoreContacts() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (!storeId || !name.trim() || !mobile.trim()) {
+    if ((!storeId && !isManager) || !name.trim() || !mobile.trim()) {
       setToast('Name and Mobile are required.')
       return
     }
     try {
-      const created = await api<ContactItem>('/api/v1/suppliers', {
+      const response = await api<{ data?: ContactItem } | ContactItem>('/api/v1/suppliers', {
         method: 'POST',
         body: JSON.stringify({
-          store_id: storeId,
+          store_id: storeId || undefined,
           prefix: prefix.trim() || undefined,
           name: name.trim(),
           mobile: mobile.trim(),
@@ -116,6 +138,7 @@ export default function StoreContacts() {
           brands: selectedBrands,
         }),
       })
+      const created = 'data' in response && response.data ? response.data : (response as ContactItem)
       setSuppliers((prev) => [
         ...prev,
         created?.id
@@ -158,7 +181,7 @@ export default function StoreContacts() {
             <button
               key={t}
               type="button"
-              onClick={() => setTab(t)}
+              onClick={() => switchTab(t)}
               className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
                 tab === t
                   ? 'bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] text-white shadow-brand'
@@ -363,6 +386,13 @@ export default function StoreContacts() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-silver-muted/40">
+                {(tab === 'suppliers' ? suppliers : customers).length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-text-muted">
+                      {tab === 'suppliers' ? 'No suppliers found.' : 'No customers found.'}
+                    </td>
+                  </tr>
+                ) : null}
                 {(tab === 'suppliers' ? suppliers : customers).map((c) => (
                   <tr key={c.id}>
                     <td className="py-2.5 pr-4 font-medium text-ink-dark">{c.name}</td>
