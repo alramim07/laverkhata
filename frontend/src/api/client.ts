@@ -87,11 +87,25 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!response.ok) {
     // Temporary-credential change is owner (Super Admin) only. A manager
     // must never see that message; send owners to the credentials page.
-    // Subscription expired/disabled: send owner and manager alike to
-    // the renew page. The public invoice link never calls this API
-    // with a POS token, so customer receipts stay viewable.
+    // License blocked: waiting / rejected / activation error go to
+    // the waiting-for-activation screen; expired/disabled go to the
+    // renew page. Owner and manager alike. The public invoice link
+    // never calls this API with a POS token, so customer receipts
+    // stay viewable.
+    const onBlockedPage =
+      window.location.pathname.endsWith('/subscription-expired') ||
+      window.location.pathname.endsWith('/waiting-activation')
+    if (
+      data.code === 'ACTIVATION_WAITING' ||
+      data.code === 'ACTIVATION_REJECTED' ||
+      data.code === 'ACTIVATION_ERROR'
+    ) {
+      if (!onBlockedPage) {
+        window.location.href = '/waiting-activation'
+      }
+    }
     if (data.code === 'SUBSCRIPTION_EXPIRED') {
-      if (!window.location.pathname.endsWith('/subscription-expired')) {
+      if (!onBlockedPage) {
         window.location.href = '/subscription-expired'
       }
     }

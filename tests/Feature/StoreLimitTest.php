@@ -38,7 +38,7 @@ class StoreLimitTest extends TestCase
             ->assertStatus(403)
             ->assertJson([
                 'code' => 'STORE_LIMIT_REACHED',
-                'message' => 'upgrade your plan for get extra store',
+                'message' => 'Please Pay Laverkhata for Another Store',
                 'count' => 1,
                 'limit' => 1,
                 'contact_number' => '+8801712345678',

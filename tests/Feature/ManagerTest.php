@@ -39,15 +39,48 @@ class ManagerTest extends TestCase
             'email' => 'saleh@example.test',
             'username' => 'saleh',
             'password' => 'manager-pass',
-            'pin' => '1234',
+            'pin' => '7392',
         ])->assertCreated()->assertJsonPath('username', 'saleh');
 
         $manager = Manager::query()->firstOrFail();
         $this->assertTrue(Hash::check('manager-pass', $manager->password_hash));
-        $this->assertTrue(Hash::check('1234', $manager->pin_hash));
-        $this->assertTrue($manager->must_change_password);
+        $this->assertTrue(Hash::check('7392', $manager->pin_hash));
+        // Credentials are set by the Super Admin, so no forced change.
+        $this->assertFalse($manager->must_change_password);
         $this->assertSame($store->id, $manager->store_id);
         $this->assertDatabaseHas('audit_logs', ['action' => 'manager.created']);
+    }
+
+    public function test_weak_or_duplicate_pin_is_rejected_with_422_not_500(): void
+    {
+        $owner = $this->owner();
+        $store = $this->store($owner);
+
+        $payload = [
+            'store_id' => $store->id,
+            'name' => 'Saleh Ahmed',
+            'email' => 'saleh@example.test',
+            'username' => 'saleh',
+            'password' => 'manager-pass',
+            'pin' => '1234',
+        ];
+
+        $this->actingAs($owner, 'sanctum')->postJson('/api/v1/managers', $payload)
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'This PIN is too easy to guess. Please choose a different PIN.');
+        $this->assertSame(0, Manager::query()->count());
+
+        $payload['pin'] = '7392';
+        $this->actingAs($owner, 'sanctum')->postJson('/api/v1/managers', $payload)->assertCreated();
+
+        // Same PIN for a second manager in the same store: the till
+        // identifies managers by PIN alone, so this must also be a 422.
+        $payload['email'] = 'rahim@example.test';
+        $payload['username'] = 'rahim';
+        $this->actingAs($owner, 'sanctum')->postJson('/api/v1/managers', $payload)
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'This PIN is already used by another manager in this store.');
+        $this->assertSame(1, Manager::query()->count());
     }
 
     public function test_manager_cannot_call_owner_endpoints(): void
@@ -59,8 +92,9 @@ class ManagerTest extends TestCase
         $token = $manager->createToken('staff')->plainTextToken;
         $this->app['auth']->forgetGuards();
 
-        $this->withToken($token)->postJson('/api/v1/stores', ['name' => 'Forbidden'])->assertStatus(401);
-        $this->withToken($token)->getJson('/api/v1/me')->assertStatus(401);
+        $this->withToken($token)->postJson('/api/v1/stores', ['name' => 'Forbidden'])->assertStatus(403);
+        // Managers have their own /me (role=manager); it is not owner-only.
+        $this->withToken($token)->getJson('/api/v1/me')->assertOk()->assertJsonPath('role', 'manager');
 
         $this->assertTrue(Gate::forUser($manager)->denies('manage', Manager::class));
     }

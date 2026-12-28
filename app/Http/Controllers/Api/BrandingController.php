@@ -70,8 +70,10 @@ final class BrandingController extends Controller
         }
         $owner->save();
 
-        // Keep the Laverkhata admin registration in sync with the
-        // company name / notification number (non-blocking).
+        // Keep the Laverkhata admin license in sync with the
+        // company name / notification number (non-blocking). While
+        // waiting for activation this re-sends the activation
+        // request with the fresh values.
         $this->license->onBrandingSaved($owner);
 
         return response()->json(['data' => $this->present($owner->fresh())]);

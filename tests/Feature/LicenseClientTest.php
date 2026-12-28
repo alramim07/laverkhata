@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Jobs\CheckLicense;
 use App\Models\Manager;
 use App\Models\Owner;
+use App\Models\PlatformConfig;
 use App\Models\Store;
 use App\Services\LicenseService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -23,17 +24,47 @@ class LicenseClientTest extends TestCase
 {
     use RefreshDatabase;
 
+    /** Per-POS secret the fake admin seals on approval. */
+    private string $activationSecret = 'per-pos-secret-for-tests';
+
+    /** pending|rejected|approved answer for activation-status polls. */
+    private string $activationAnswer = 'pending';
+
+    /** Seal the secret to a wrong keypair when true. */
+    private bool $sealToWrongKey = false;
+
+    /** active|expired|unreachable|revoked|unknown license-check mode. */
+    private string $licenseCheckMode = 'active';
+
+    /** Throw a connection exception for every admin call when true. */
+    private bool $adminDown = false;
+
+    /** @var array<int, array{url: string, payload: array<string, mixed>, request: Request, body: string}> */
+    private array $adminRequests = [];
+
+    private ?string $capturedPublicKey = null;
+
+    /** @var array<string, mixed> */
+    private array $adminDataOverrides = [];
+
     protected function setUp(): void
     {
         parent::setUp();
 
         config([
             'license.admin_url' => 'https://admin.example.test',
-            'license.secret' => 'test-master-secret',
             'license.domain' => 'shop.example.test',
         ]);
         Cache::flush();
         RateLimiter::clear('login:ip:127.0.0.1');
+
+        $this->activationAnswer = 'pending';
+        $this->sealToWrongKey = false;
+        $this->licenseCheckMode = 'active';
+        $this->adminDown = false;
+        $this->adminRequests = [];
+        $this->capturedPublicKey = null;
+        $this->adminDataOverrides = [];
 
         // License HTTP work is queued (afterResponse). Fake the queue
         // so a sync queue connection cannot run the job during kernel
@@ -41,6 +72,71 @@ class LicenseClientTest extends TestCase
         // assert the CheckLicense job was pushed instead, then run
         // it manually where the worker's behaviour is under test.
         Queue::fake();
+
+        Http::fake(fn (Request $request) => $this->fakeAdmin($request));
+    }
+
+    /**
+     * Fake Tools Management admin site implementing the activation
+     * contract: activation-request, activation-status (pending /
+     * rejected / approved with the secret sealed to the captured
+     * public key) and the signed license-check.
+     */
+    private function fakeAdmin(Request $request): mixed
+    {
+        if ($this->adminDown) {
+            throw new ConnectionException('admin down');
+        }
+
+        $payload = $request->data();
+        $this->adminRequests[] = [
+            'url' => $request->url(),
+            'payload' => is_array($payload) ? $payload : [],
+            'request' => $request,
+            'body' => $request->body(),
+        ];
+
+        if (str_ends_with($request->url(), '/api/pos/activation-request')) {
+            $this->capturedPublicKey = (string) ($payload['public_key'] ?? '');
+
+            return Http::response(['data' => ['status' => 'pending']]);
+        }
+
+        if (str_ends_with($request->url(), '/api/pos/activation-status')) {
+            if ($this->activationAnswer === 'rejected') {
+                return Http::response(['data' => ['status' => 'rejected']]);
+            }
+
+            if ($this->activationAnswer === 'approved') {
+                $publicKey = $this->sealToWrongKey
+                    ? sodium_crypto_box_publickey(sodium_crypto_box_keypair())
+                    : base64_decode((string) $this->capturedPublicKey, true);
+
+                return Http::response(['data' => array_merge($this->adminData(), [
+                    'status' => 'approved',
+                    'encrypted_secret' => base64_encode(
+                        sodium_crypto_box_seal($this->activationSecret, $publicKey)
+                    ),
+                ])]);
+            }
+
+            return Http::response(['data' => ['status' => 'pending']]);
+        }
+
+        if (str_ends_with($request->url(), '/api/pos/license-check')) {
+            return match ($this->licenseCheckMode) {
+                'unreachable' => throw new ConnectionException('admin down'),
+                'revoked' => Http::response(['error' => 'revoked'], 403),
+                'unknown' => Http::response(['message' => 'Unknown domain.'], 404),
+                'expired' => Http::response(['data' => $this->adminData([
+                    'status' => 'expired',
+                    'expire_date' => now()->subDay()->toDateString(),
+                ])]),
+                default => Http::response(['data' => $this->adminData()]),
+            };
+        }
+
+        return Http::response(['message' => 'Not found.'], 404);
     }
 
     /**
@@ -59,56 +155,24 @@ class LicenseClientTest extends TestCase
             'expire_date' => now()->addDays(30)->toDateString(),
             'renewal_date' => now()->addDays(30)->toDateString(),
             'status' => 'active',
-        ], $overrides);
+        ], $this->adminDataOverrides, $overrides);
     }
 
-    public function test_local_bypass_never_blocks_and_never_calls_admin(): void
+    private function makeOwner(array $overrides = []): Owner
     {
-        Http::fake();
-        $owner = Owner::factory()->create(['must_change_password' => false]);
-        $token = $owner->createToken('pos')->plainTextToken;
-
-        // Localhost domain, even with admin URL and secret configured.
-        config(['license.domain' => 'localhost']);
-        $this->withToken($token)->getJson('/api/v1/license-status')
-            ->assertOk()
-            ->assertJson(['blocked' => false, 'status' => 'inactive', 'enabled' => false]);
-        $this->withToken($token)->getJson('/api/v1/me')->assertOk();
-
-        // 127.0.0.1 domain.
-        config(['license.domain' => '127.0.0.1']);
-        $this->withToken($token)->getJson('/api/v1/license-status')
-            ->assertOk()
-            ->assertJson(['blocked' => false, 'status' => 'inactive']);
-
-        // Real domain but no secret / no admin URL configured.
-        config(['license.domain' => 'shop.example.test', 'license.secret' => null]);
-        $this->withToken($token)->getJson('/api/v1/license-status')
-            ->assertOk()
-            ->assertJson(['blocked' => false, 'status' => 'inactive']);
-
-        config(['license.secret' => 'test-master-secret', 'license.admin_url' => null]);
-        $this->withToken($token)->getJson('/api/v1/license-status')
-            ->assertOk()
-            ->assertJson(['blocked' => false, 'status' => 'inactive']);
-
-        Http::assertNothingSent();
+        return Owner::factory()->create(array_merge([
+            'must_change_password' => false,
+            'store_limit' => 2,
+            'branding_json' => ['company_name' => 'Test Gadgets'],
+            'notification_number' => '01700000000',
+        ], $overrides));
     }
 
-    public function test_expired_status_blocks_owner_and_manager_but_not_public_invoice_or_logout(): void
+    private function makeManager(Owner $owner): Manager
     {
-        Http::fake([
-            'admin.example.test/api/pos/license-check' => Http::response([
-                'data' => $this->adminData([
-                    'status' => 'expired',
-                    'expire_date' => now()->subDay()->toDateString(),
-                ]),
-            ]),
-        ]);
-
-        $owner = Owner::factory()->create(['must_change_password' => false]);
         $store = Store::factory()->create(['owner_id' => $owner->id]);
-        $manager = Manager::query()->create([
+
+        return Manager::query()->create([
             'owner_id' => $owner->id,
             'store_id' => $store->id,
             'name' => 'Manager One',
@@ -117,6 +181,352 @@ class LicenseClientTest extends TestCase
             'password_hash' => Hash::make('secret123'),
             'status' => 'active',
         ]);
+    }
+
+    /**
+     * Send the activation request, approve it in the fake admin, and
+     * poll once more so the POS decrypts and stores its secret.
+     *
+     * @return array<string, mixed> approved status
+     */
+    private function approveActivation(Owner $owner): array
+    {
+        $license = app(LicenseService::class);
+        $waiting = $license->pollActivation($owner);
+        $this->assertSame('waiting', $waiting['activation_state']);
+
+        $this->activationAnswer = 'approved';
+        $status = $license->pollActivation($owner);
+        $this->assertFalse($status['blocked']);
+        $this->assertSame('approved', $status['activation_state']);
+
+        return $status;
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    private function adminRequestsTo(string $path): array
+    {
+        return array_values(array_filter(
+            $this->adminRequests,
+            fn (array $request): bool => str_ends_with($request['url'], $path),
+        ));
+    }
+
+    public function test_local_bypass_never_blocks_and_never_calls_admin(): void
+    {
+        $owner = $this->makeOwner();
+        $token = $owner->createToken('pos')->plainTextToken;
+
+        // Explicit plain localhost / 127.0.0.1 domain.
+        foreach (['localhost', '127.0.0.1'] as $domain) {
+            config(['license.domain' => $domain]);
+            $this->withToken($token)->getJson('/api/v1/license-status')
+                ->assertOk()
+                ->assertJson(['blocked' => false, 'status' => 'inactive', 'enabled' => false]);
+            $this->withToken($token)->getJson('/api/v1/me')->assertOk();
+        }
+
+        // No explicit domain and a localhost APP_URL host.
+        config(['license.domain' => null, 'app.url' => 'http://localhost']);
+        $this->withToken($token)->getJson('/api/v1/license-status')
+            ->assertOk()
+            ->assertJson(['blocked' => false, 'status' => 'inactive']);
+
+        // No explicit domain and a *.localhost APP_URL host is still
+        // local development (only an explicit domain activates it).
+        config(['app.url' => 'http://store1.localhost']);
+        $this->withToken($token)->getJson('/api/v1/license-status')
+            ->assertOk()
+            ->assertJson(['blocked' => false, 'status' => 'inactive']);
+
+        // Real domain but no admin URL configured.
+        config(['license.domain' => 'shop.example.test', 'license.admin_url' => null]);
+        $this->withToken($token)->getJson('/api/v1/license-status')
+            ->assertOk()
+            ->assertJson(['blocked' => false, 'status' => 'inactive']);
+
+        Http::assertNothingSent();
+    }
+
+    public function test_explicit_localhost_subdomain_triggers_activation_for_local_test(): void
+    {
+        // Local test setup: Tools on 8000, POS on 8080, explicit
+        // store1.localhost domain activates even though it is local.
+        config([
+            'license.admin_url' => 'http://localhost:8000',
+            'license.domain' => 'store1.localhost',
+        ]);
+        $owner = $this->makeOwner();
+        $token = $owner->createToken('pos')->plainTextToken;
+
+        $this->withToken($token)->postJson('/api/v1/license-activation-status')
+            ->assertOk()
+            ->assertJson([
+                'blocked' => true,
+                'status' => 'waiting_activation',
+                'activation_state' => 'waiting',
+                'domain' => 'store1.localhost',
+            ]);
+
+        $requests = $this->adminRequestsTo('/api/pos/activation-request');
+        $this->assertCount(1, $requests);
+        $this->assertSame('http://localhost:8000/api/pos/activation-request', $requests[0]['url']);
+        $this->assertSame('store1.localhost', $requests[0]['payload']['domain']);
+    }
+
+    public function test_first_owner_login_sends_activation_request_with_public_key_and_blocks_pos(): void
+    {
+        $owner = $this->makeOwner([
+            'email' => 'owner@example.test',
+            'password' => Hash::make('secret123'),
+        ]);
+
+        $this->postJson('/api/v1/auth/login', [
+            'email' => 'owner@example.test',
+            'password' => 'secret123',
+        ])->assertOk();
+
+        // Activation is queued, not done inside the login request.
+        // Run the queued job as the queue worker would.
+        Http::assertNothingSent();
+        Queue::assertPushed(
+            CheckLicense::class,
+            fn (CheckLicense $job): bool => $job->action === 'login' && $job->ownerId === $owner->id,
+        );
+        (new CheckLicense('login', $owner->id))->handle(app(LicenseService::class));
+
+        $requests = $this->adminRequestsTo('/api/pos/activation-request');
+        $this->assertCount(1, $requests);
+        $payload = $requests[0]['payload'];
+        $this->assertSame('shop.example.test', $payload['domain']);
+        $this->assertSame('Test Gadgets', $payload['company_name']);
+        $this->assertSame('01700000000', $payload['phone']);
+
+        // Sealed-box public key (32 bytes, base64) and the sha256 hex
+        // of the poll token; the token and private key never leave.
+        $publicKey = base64_decode((string) $payload['public_key'], true);
+        $this->assertNotFalse($publicKey);
+        $this->assertSame(SODIUM_CRYPTO_BOX_PUBLICKEYBYTES, strlen($publicKey));
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/', (string) $payload['poll_token_hash']);
+        $this->assertArrayNotHasKey('poll_token', $payload);
+        $this->assertArrayNotHasKey('private_key', $payload);
+        $this->assertArrayNotHasKey('secret', $payload);
+
+        // Stored state: public key plain, private key and poll token
+        // encrypted, no secret yet.
+        $this->assertSame($payload['public_key'], PlatformConfig::get('license.public_key'));
+        $this->assertNotNull(PlatformConfig::get('license.private_key_encrypted'));
+        $this->assertNotNull(PlatformConfig::get('license.poll_token_encrypted'));
+        $this->assertNull(PlatformConfig::get('license.secret_encrypted'));
+        $this->assertSame('waiting', PlatformConfig::get('license.activation_state'));
+
+        // POS is blocked with the waiting state for owner and manager.
+        $ownerToken = $owner->createToken('pos')->plainTextToken;
+        $manager = $this->makeManager($owner);
+        $managerToken = $manager->createToken('manager-pos')->plainTextToken;
+
+        $this->withToken($ownerToken)->getJson('/api/v1/license-status')
+            ->assertOk()
+            ->assertJson([
+                'blocked' => true,
+                'status' => 'waiting_activation',
+                'activation_state' => 'waiting',
+                'domain' => 'shop.example.test',
+                'contact_mobile' => '01590015140',
+                'contact_email' => 'alramim@yahoo.com',
+            ]);
+        $this->withToken($ownerToken)->getJson('/api/v1/me')
+            ->assertStatus(403)
+            ->assertJson(['code' => 'ACTIVATION_WAITING']);
+
+        $this->app['auth']->forgetGuards();
+        $this->withToken($managerToken)->getJson('/api/v1/me')
+            ->assertStatus(403)
+            ->assertJson(['code' => 'ACTIVATION_WAITING']);
+
+        // Manager may poll the waiting status (pending), but may not
+        // re-request activation.
+        $this->withToken($managerToken)->postJson('/api/v1/license-activation-status')
+            ->assertOk()
+            ->assertJson(['blocked' => true, 'activation_state' => 'waiting']);
+        $this->withToken($managerToken)->postJson('/api/v1/license-activation-re-request')
+            ->assertStatus(403);
+
+        // The poll sent the stored poll token server-side, and its
+        // hash matches the activation request.
+        $polls = $this->adminRequestsTo('/api/pos/activation-status');
+        $this->assertCount(1, $polls);
+        $this->assertSame('shop.example.test', $polls[0]['payload']['domain']);
+        $this->assertSame(
+            $payload['poll_token_hash'],
+            hash('sha256', (string) $polls[0]['payload']['poll_token']),
+        );
+        $storedValues = PlatformConfig::query()->pluck('value')->implode(' ');
+        $this->assertStringNotContainsString((string) $polls[0]['payload']['poll_token'], $storedValues);
+
+        // Public invoice link stays viewable while waiting.
+        $public = $this->getJson('/api/v1/public-invoice/INV-999999');
+        $this->assertNotSame(403, $public->status());
+
+        // Logout still works while waiting.
+        $this->app['auth']->forgetGuards();
+        $this->withToken($ownerToken)->postJson('/api/v1/auth/logout')->assertOk();
+    }
+
+    public function test_approved_activation_decrypts_stores_secret_and_activates(): void
+    {
+        $this->adminDataOverrides = ['store_slots' => 5];
+        $owner = $this->makeOwner();
+        $token = $owner->createToken('pos')->plainTextToken;
+
+        // First poll sends the activation request; admin approves;
+        // second poll receives the sealed secret and activates.
+        $this->withToken($token)->postJson('/api/v1/license-activation-status')
+            ->assertOk()
+            ->assertJson(['blocked' => true, 'activation_state' => 'waiting']);
+
+        $this->activationAnswer = 'approved';
+        $this->withToken($token)->postJson('/api/v1/license-activation-status')
+            ->assertOk()
+            ->assertJson([
+                'active' => true,
+                'blocked' => false,
+                'status' => 'active',
+                'activation_state' => 'approved',
+                'store_slots' => 5,
+            ]);
+
+        $this->assertSame(5, $owner->fresh()->store_limit);
+        $this->withToken($token)->getJson('/api/v1/me')->assertOk();
+
+        // Secret stored encrypted (never plaintext), activation
+        // keypair and poll token deleted after approval.
+        $storedSecret = PlatformConfig::get('license.secret_encrypted');
+        $this->assertNotNull($storedSecret);
+        $this->assertStringNotContainsString($this->activationSecret, (string) $storedSecret);
+        $this->assertSame('approved', PlatformConfig::get('license.activation_state'));
+        $this->assertNull(PlatformConfig::get('license.public_key'));
+        $this->assertNull(PlatformConfig::get('license.private_key_encrypted'));
+        $this->assertNull(PlatformConfig::get('license.poll_token_encrypted'));
+    }
+
+    public function test_license_check_is_signed_with_per_pos_secret(): void
+    {
+        $owner = $this->makeOwner();
+        $this->approveActivation($owner);
+        $this->adminRequests = [];
+
+        $status = app(LicenseService::class)->status(force: true, owner: $owner);
+        $this->assertFalse($status['blocked']);
+
+        $checks = $this->adminRequestsTo('/api/pos/license-check');
+        $this->assertCount(1, $checks);
+        $this->assertSame(['domain' => 'shop.example.test'], $checks[0]['payload']);
+
+        $sent = $checks[0]['request'];
+        $timestamp = $sent->header('X-Laverkhata-Timestamp')[0] ?? '';
+        $signature = $sent->header('X-Laverkhata-Signature')[0] ?? '';
+        $signingKey = hash('sha256', $this->activationSecret);
+        $expected = hash_hmac('sha256', $timestamp.'.'.$checks[0]['body'], $signingKey);
+
+        $this->assertNotSame('', $timestamp);
+        $this->assertTrue(hash_equals($expected, $signature));
+        $this->assertSame('shop.example.test', $sent->header('X-Laverkhata-Domain')[0] ?? '');
+    }
+
+    public function test_rejected_activation_blocks_and_owner_can_re_request(): void
+    {
+        $owner = $this->makeOwner();
+        $token = $owner->createToken('pos')->plainTextToken;
+        $license = app(LicenseService::class);
+
+        $license->pollActivation($owner); // activation request
+        $firstPublicKey = $this->capturedPublicKey;
+
+        $this->activationAnswer = 'rejected';
+        $this->withToken($token)->postJson('/api/v1/license-activation-status')
+            ->assertOk()
+            ->assertJson([
+                'blocked' => true,
+                'status' => 'activation_rejected',
+                'activation_state' => 'rejected',
+                'domain' => 'shop.example.test',
+            ]);
+        $this->withToken($token)->getJson('/api/v1/me')
+            ->assertStatus(403)
+            ->assertJson(['code' => 'ACTIVATION_REJECTED']);
+
+        // No automatic polling or re-request after a rejection: a
+        // status read and a poll return the stored state only.
+        $pollCount = count($this->adminRequestsTo('/api/pos/activation-status'));
+        $requestCount = count($this->adminRequestsTo('/api/pos/activation-request'));
+        $this->withToken($token)->getJson('/api/v1/license-status')
+            ->assertOk()
+            ->assertJson(['activation_state' => 'rejected']);
+        $this->withToken($token)->postJson('/api/v1/license-activation-status')
+            ->assertOk()
+            ->assertJson(['activation_state' => 'rejected']);
+        $this->assertCount($pollCount, $this->adminRequestsTo('/api/pos/activation-status'));
+        $this->assertCount($requestCount, $this->adminRequestsTo('/api/pos/activation-request'));
+
+        // Owner re-requests: fresh keypair, new activation request,
+        // back to waiting; approval then activates the POS.
+        $this->withToken($token)->postJson('/api/v1/license-activation-re-request')
+            ->assertOk()
+            ->assertJson(['blocked' => true, 'activation_state' => 'waiting']);
+        $this->assertCount($requestCount + 1, $this->adminRequestsTo('/api/pos/activation-request'));
+        $this->assertNotSame($firstPublicKey, $this->capturedPublicKey);
+
+        $this->activationAnswer = 'approved';
+        $this->withToken($token)->postJson('/api/v1/license-activation-status')
+            ->assertOk()
+            ->assertJson(['blocked' => false, 'activation_state' => 'approved']);
+        $this->withToken($token)->getJson('/api/v1/me')->assertOk();
+    }
+
+    public function test_secret_sealed_to_wrong_key_cannot_be_decrypted(): void
+    {
+        $owner = $this->makeOwner();
+        $token = $owner->createToken('pos')->plainTextToken;
+        $license = app(LicenseService::class);
+
+        $license->pollActivation($owner); // activation request
+        $this->activationAnswer = 'approved';
+        $this->sealToWrongKey = true;
+
+        $this->withToken($token)->postJson('/api/v1/license-activation-status')
+            ->assertOk()
+            ->assertJson([
+                'blocked' => true,
+                'status' => 'activation_error',
+                'activation_state' => 'error',
+            ]);
+        $this->withToken($token)->getJson('/api/v1/me')
+            ->assertStatus(403)
+            ->assertJson(['code' => 'ACTIVATION_ERROR']);
+
+        // Nothing was stored from the undecryptable answer.
+        $this->assertNull(PlatformConfig::get('license.secret_encrypted'));
+        $this->assertSame('error', PlatformConfig::get('license.activation_state'));
+
+        // Recovery: owner re-requests with a fresh keypair and the
+        // correctly sealed secret activates the POS.
+        $this->sealToWrongKey = false;
+        $this->withToken($token)->postJson('/api/v1/license-activation-re-request')
+            ->assertOk()
+            ->assertJson(['activation_state' => 'waiting']);
+        $this->withToken($token)->postJson('/api/v1/license-activation-status')
+            ->assertOk()
+            ->assertJson(['blocked' => false, 'activation_state' => 'approved']);
+    }
+
+    public function test_expired_status_blocks_owner_and_manager_but_not_public_invoice_or_logout(): void
+    {
+        $owner = $this->makeOwner();
+        $manager = $this->makeManager($owner);
+        $this->approveActivation($owner);
+
+        $this->licenseCheckMode = 'expired';
         $ownerToken = $owner->createToken('pos')->plainTextToken;
         $managerToken = $manager->createToken('manager-pos')->plainTextToken;
 
@@ -126,7 +536,7 @@ class LicenseClientTest extends TestCase
             ->assertOk()
             ->assertJson(['active' => false, 'blocked' => true, 'status' => 'expired', 'checking' => false]);
 
-        $this->withToken($ownerToken)->getJson('/api/v1/license-status') 
+        $this->withToken($ownerToken)->getJson('/api/v1/license-status')
             ->assertOk()
             ->assertJson(['active' => false, 'blocked' => true, 'status' => 'expired']);
 
@@ -154,22 +564,92 @@ class LicenseClientTest extends TestCase
         $this->withToken($ownerToken)->postJson('/api/v1/auth/logout')->assertOk();
     }
 
+    public function test_revoked_license_clears_secret_and_returns_to_activation(): void
+    {
+        $owner = $this->makeOwner();
+        $token = $owner->createToken('pos')->plainTextToken;
+        $this->approveActivation($owner);
+        $this->assertNotNull(PlatformConfig::get('license.secret_encrypted'));
+        $requestCount = count($this->adminRequestsTo('/api/pos/activation-request'));
+
+        $this->licenseCheckMode = 'revoked';
+        $this->withToken($token)->getJson('/api/v1/license-status?force=1')
+            ->assertOk()
+            ->assertJson([
+                'blocked' => true,
+                'status' => 'waiting_activation',
+                'activation_state' => 'waiting',
+            ]);
+
+        // Secret cleared, a fresh activation request was sent, and
+        // the POS API is blocked as waiting again.
+        $this->assertNull(PlatformConfig::get('license.secret_encrypted'));
+        $this->assertCount($requestCount + 1, $this->adminRequestsTo('/api/pos/activation-request'));
+        $this->withToken($token)->getJson('/api/v1/me')
+            ->assertStatus(403)
+            ->assertJson(['code' => 'ACTIVATION_WAITING']);
+
+        // Re-approval seals a secret to the fresh keypair and the
+        // POS opens again.
+        $this->licenseCheckMode = 'active';
+        $this->activationAnswer = 'approved';
+        $this->withToken($token)->postJson('/api/v1/license-activation-status')
+            ->assertOk()
+            ->assertJson(['blocked' => false, 'activation_state' => 'approved']);
+        $this->withToken($token)->getJson('/api/v1/me')->assertOk();
+    }
+
+    public function test_unknown_domain_on_license_check_returns_to_activation(): void
+    {
+        $owner = $this->makeOwner();
+        $this->approveActivation($owner);
+
+        $this->licenseCheckMode = 'unknown';
+        $status = app(LicenseService::class)->status(force: true, owner: $owner);
+
+        $this->assertTrue($status['blocked']);
+        $this->assertSame('waiting', $status['activation_state']);
+        $this->assertNull(PlatformConfig::get('license.secret_encrypted'));
+    }
+
+    public function test_waiting_state_survives_admin_unreachable(): void
+    {
+        $owner = $this->makeOwner();
+        $license = app(LicenseService::class);
+
+        // Normal read: blocked waiting, no HTTP in the request, a
+        // background activation job is queued.
+        $status = $license->status(owner: $owner);
+        $this->assertTrue($status['blocked']);
+        $this->assertSame('waiting', $status['activation_state']);
+        $this->assertTrue($status['checking']);
+        Http::assertNothingSent();
+
+        // Poll while the admin site is down: still waiting, and the
+        // request is retried on the next poll once it is back.
+        $this->adminDown = true;
+        $status = $license->pollActivation($owner);
+        $this->assertTrue($status['blocked']);
+        $this->assertSame('waiting', $status['activation_state']);
+        $this->assertFalse($status['_reachable']);
+
+        $this->adminDown = false;
+        $status = $license->pollActivation($owner);
+        $this->assertSame('waiting', $status['activation_state']);
+        $this->assertCount(1, $this->adminRequestsTo('/api/pos/activation-request'));
+    }
+
     public function test_grace_allows_pos_when_admin_unreachable_within_seven_days(): void
     {
-        // One response sequence: a second Http::fake() call merges
-        // stubs and the first matching stub still wins, so the admin
-        // site would never actually become unreachable in this test.
-        Http::fakeSequence('admin.example.test/*')
-            ->push(['data' => $this->adminData()])
-            ->pushFailedConnection('admin down');
-        $license = app(LicenseService::class);
-        $this->assertFalse($license->status(force: true)['blocked']); 
+        $owner = $this->makeOwner();
+        $this->approveActivation($owner);
 
         $this->travel(2)->days();
+        $this->licenseCheckMode = 'unreachable';
 
         // Explicit forced check hits the unreachable admin site and
         // falls back to the cached status within the grace window.
-        $status = $license->status(force: true); 
+        $status = app(LicenseService::class)->status(force: true, owner: $owner);
         $this->assertFalse($status['blocked']);
         $this->assertTrue($status['active']);
         $this->assertTrue($status['grace']);
@@ -177,162 +657,64 @@ class LicenseClientTest extends TestCase
         $this->travelBack();
     }
 
-    public function test_never_checked_client_is_not_locked_out_when_admin_unreachable(): void
-    {
-        Http::fake(fn () => throw new ConnectionException('admin down'));
-
-        // Cache-only read: no HTTP in the request, a recheck is queued.
-        $status = app(LicenseService::class)->status();
-
-        $this->assertFalse($status['blocked']);
-        $this->assertTrue($status['active']);
-        $this->assertSame('unknown', $status['status']);
-        $this->assertTrue($status['checking']);
-        Http::assertNothingSent(); 
-    }
-
     public function test_grace_expires_after_seven_days_unreachable(): void
     {
-        // One response sequence (see the grace-within-seven-days
-        // test): re-faking the same URL pattern would leave the
-        // first 200 stub winning and the 500 would never be served.
-        Http::fakeSequence('admin.example.test/*')
-            ->push(['data' => $this->adminData()])
-            ->pushStatus(500);
-        $license = app(LicenseService::class);
-        $this->assertFalse($license->status(force: true)['blocked']);
+        $owner = $this->makeOwner();
+        $this->approveActivation($owner);
 
         $this->travel(8)->days();
+        $this->licenseCheckMode = 'unreachable';
 
-        $status = $license->status(force: true); 
+        $status = app(LicenseService::class)->status(force: true, owner: $owner);
         $this->assertTrue($status['blocked']);
         $this->assertSame('grace_expired', $status['status']);
 
         $this->travelBack();
     }
 
-    public function test_first_owner_login_registers_signed_and_syncs_store_limit(): void
-    {
-        Http::fake([
-            'admin.example.test/api/pos/register' => Http::response([
-                'data' => $this->adminData(['store_slots' => 5]),
-            ]),
-        ]);
-
-        $owner = Owner::factory()->create([
-            'email' => 'owner@example.test',
-            'password' => Hash::make('secret123'),
-            'must_change_password' => false,
-            'store_limit' => 2,
-            'branding_json' => ['company_name' => 'Test Gadgets'],
-            'notification_number' => '01700000000',
-        ]);
-
-        $this->postJson('/api/v1/auth/login', [
-            'email' => 'owner@example.test',
-            'password' => 'secret123',
-        ])->assertOk();
-
-        // Registration is queued, not done inside the login request.
-        // Run the queued job as the queue worker would.
-        Http::assertNothingSent();
-        Queue::assertPushed(
-            CheckLicense::class,
-            fn (CheckLicense $job): bool => $job->action === 'login' && $job->ownerId === $owner->id,
-        );
-        (new \App\Jobs\CheckLicense('login', $owner->id))->handle(app(LicenseService::class)); 
-
-        $this->assertSame(5, $owner->fresh()->store_limit); 
-
-        Http::assertSent(function (Request $request): bool {
-            if (! str_ends_with($request->url(), '/api/pos/register')) {
-                return false;
-            }
-            $timestamp = $request->header('X-Laverkhata-Timestamp')[0] ?? '';
-            $signature = $request->header('X-Laverkhata-Signature')[0] ?? '';
-            $expected = hash_hmac('sha256', $timestamp.'.'.$request->body(), 'test-master-secret');
-
-            return $timestamp !== ''
-                && hash_equals($expected, $signature)
-                && ($request->header('X-Laverkhata-Domain')[0] ?? '') === 'shop.example.test'
-                && $request['domain'] === 'shop.example.test'
-                && $request['company_name'] === 'Test Gadgets'
-                && $request['phone'] === '01700000000';
-        });
-    }
-
-    public function test_unknown_domain_registers_on_license_check_and_syncs_store_limit(): void
-    {
-        Http::fake([
-            'admin.example.test/api/pos/license-check' => Http::response(['message' => 'Unknown domain.'], 404),
-            'admin.example.test/api/pos/register' => Http::response([
-                'data' => $this->adminData(['store_slots' => 7]),
-            ]),
-        ]);
-
-        $owner = Owner::factory()->create([
-            'store_limit' => 2,
-            'branding_json' => ['company_name' => 'Test Gadgets'],
-            'notification_number' => '01700000000',
-        ]);
-
-        $status = app(LicenseService::class)->status(force: true, owner: $owner); 
-
-        $this->assertFalse($status['blocked']);
-        $this->assertSame(7, $status['store_slots']);
-        $this->assertSame(7, $owner->fresh()->store_limit);
-    }
-
     public function test_normal_check_uses_daily_cache_and_force_rechecks(): void
     {
-        Http::fake([
-            'admin.example.test/*' => Http::response(['data' => $this->adminData()]),
-        ]);
-        $license = app(LicenseService::class);
-
-        // First explicit check populates the daily cache.
-        $license->status(force: true);
-        // Normal cache reads never call the admin site.
-        $license->status();
-        $license->status();
-        Http::assertSentCount(1);
-
-        // Explicit forced check rechecks synchronously.
-        $license->status(force: true);
-        Http::assertSentCount(2); 
-    }
-
-    public function test_active_status_endpoint_shape(): void
-    {
-        Http::fake([
-            'admin.example.test/*' => Http::response(['data' => $this->adminData(['store_slots' => 3])]),
-        ]);
-        $owner = Owner::factory()->create(['must_change_password' => false]);
+        $this->adminDataOverrides = ['store_slots' => 3];
+        $owner = $this->makeOwner();
         $token = $owner->createToken('pos')->plainTextToken;
+        $this->approveActivation($owner);
+        $this->assertSame(3, $owner->fresh()->store_limit);
+        $this->adminRequests = [];
 
-        // Normal read with no cache queues a background check and
-        // reports checking=true without calling the admin site.
+        // Normal cache reads never call the admin site.
         $this->withToken($token)->getJson('/api/v1/license-status')
             ->assertOk()
-            ->assertJson(['checking' => true]);
-        Http::assertNothingSent();
-        Queue::assertPushed(
-            CheckLicense::class,
-            fn (CheckLicense $job): bool => $job->action === 'check' && $job->ownerId === $owner->id,
-        );
+            ->assertJson(['blocked' => false, 'status' => 'active', 'store_slots' => 3]);
+        app(LicenseService::class)->status(owner: $owner);
+        $this->assertCount(0, $this->adminRequestsTo('/api/pos/license-check'));
 
-        // Explicit "Check again" runs synchronously and returns the
-        // fresh active status in the same response.
-        $this->withToken($token)->getJson('/api/v1/license-status?force=1') 
+        // Explicit forced check rechecks synchronously.
+        $this->withToken($token)->getJson('/api/v1/license-status?force=1')
             ->assertOk()
-            ->assertJson([
-                'active' => true, 
-                'blocked' => false,
-                'status' => 'active',
-                'store_slots' => 3,
-                'expire_date' => now()->addDays(30)->toDateString(),
-            ]);
+            ->assertJson(['blocked' => false, 'status' => 'active']);
+        $this->assertCount(1, $this->adminRequestsTo('/api/pos/license-check'));
+    }
 
-        $this->assertSame(3, $owner->fresh()->store_limit);
+    public function test_branding_save_while_waiting_resends_request_with_fresh_company(): void
+    {
+        $owner = $this->makeOwner();
+        $license = app(LicenseService::class);
+        $license->pollActivation($owner);
+        $firstPublicKey = $this->capturedPublicKey;
+
+        $owner->branding_json = ['company_name' => 'Renamed Gadgets'];
+        $owner->notification_number = '01800000000';
+        $owner->save();
+
+        $status = $license->refreshOnBrandingSaved($owner->fresh());
+        $this->assertSame('waiting', $status['activation_state']);
+
+        $requests = $this->adminRequestsTo('/api/pos/activation-request');
+        $this->assertCount(2, $requests);
+        // Same keypair and poll token, fresh company and phone.
+        $this->assertSame($firstPublicKey, $requests[1]['payload']['public_key']);
+        $this->assertSame($requests[0]['payload']['poll_token_hash'], $requests[1]['payload']['poll_token_hash']);
+        $this->assertSame('Renamed Gadgets', $requests[1]['payload']['company_name']);
+        $this->assertSame('01800000000', $requests[1]['payload']['phone']);
     }
 }

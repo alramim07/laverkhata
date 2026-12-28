@@ -940,11 +940,11 @@ export default function Settings() {
                 type="text"
                 value={smsApiUrl}
                 onChange={(e) => setSmsApiUrl(e.target.value)}
-                placeholder="https://gateway.example.com/send?key={api_key}&sender={sender}&to={number}&msg={message}"
+                placeholder="gateway.example.com/send?key={api_key}&sender={sender}&to={number}&msg={message}"
                 className="w-full rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
               />
               <p className="mt-1 text-xs text-text-muted">
-                Use placeholders {'{api_key}'} {'{sender}'} {'{number}'} {'{message}'} in the URL.
+                Enter the full URL including the https scheme. Use placeholders {'{api_key}'} {'{sender}'} {'{number}'} {'{message}'} in the URL.
               </p>
             </div>
           ) : null}

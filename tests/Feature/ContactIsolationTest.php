@@ -66,11 +66,11 @@ class ContactIsolationTest extends TestCase
         $this->assertSame(1, Customer::query()->where('store_id', $store->id)->count());
     }
 
-    public function test_supplier_ledger_is_hidden_from_managers(): void
+    public function test_suppliers_are_shared_with_managers_but_isolated_per_owner(): void
     {
         [$owner, $store] = $this->store('supplier-store');
         TenantContext::set($store);
-        Supplier::query()->create([
+        $supplier = Supplier::query()->create([
             'owner_id' => $owner->id,
             'store_id' => $store->id,
             'name' => 'Parts Supplier',
@@ -79,18 +79,43 @@ class ContactIsolationTest extends TestCase
             'status' => 'active',
         ]);
 
+        // Another owner's supplier must never leak into this owner's list.
+        [$otherOwner, $otherStore] = $this->store('supplier-other-store');
+        TenantContext::set($otherStore);
+        Supplier::query()->create([
+            'owner_id' => $otherOwner->id,
+            'store_id' => $otherStore->id,
+            'name' => 'Other Owner Supplier',
+            'mobile' => '01944444444',
+            'opening_due' => '900.0000',
+            'status' => 'active',
+        ]);
+        TenantContext::clear();
+
         $manager = $this->manager($owner, $store);
         $token = $manager->createToken('staff')->plainTextToken;
         $this->app['auth']->forgetGuards();
 
-        $this->withToken($token)
+        // Suppliers are owner-wide shared: managers can list their owner's.
+        $managerResponse = $this->withToken($token)
             ->getJson('/api/v1/suppliers?store_id='.$store->id)
-            ->assertStatus(401);
+            ->assertOk();
+
+        $this->assertCount(1, $managerResponse->json('data'));
+        $this->assertSame('Parts Supplier', $managerResponse->json('data.0.name'));
+        $this->assertSame('500.0000', $managerResponse->json('data.0.opening_due'));
+
+        // But deleting a supplier stays owner-only.
+        $this->withToken($token)
+            ->deleteJson('/api/v1/suppliers/'.$supplier->id)
+            ->assertStatus(403);
+        $this->assertDatabaseHas('suppliers', ['id' => $supplier->id]);
 
         $ownerResponse = $this->actingAs($owner, 'sanctum')
             ->getJson('/api/v1/suppliers?store_id='.$store->id)
             ->assertOk();
 
+        $this->assertCount(1, $ownerResponse->json('data'));
         $this->assertSame('500.0000', $ownerResponse->json('data.0.opening_due'));
     }
 

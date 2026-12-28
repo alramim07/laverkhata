@@ -40,31 +40,40 @@ function PageFallback() {
   )
 }
 
-// Subscription guard: checks license status on load / login and sends
-// blocked owner or manager sessions to the renew page. The result is
-// cached for a minute per token so page navigation stays fast; the
-// backend middleware is the real enforcement either way. A failed
-// status request never locks the UI by itself.
-let licenseCache: { token: string; blocked: boolean; at: number } | null = null
+// License guard: checks license status on load / login and sends
+// blocked owner or manager sessions to the waiting-for-activation
+// screen (waiting / rejected / activation error) or the renew page
+// (expired / disabled). The result is cached for a minute per token
+// so page navigation stays fast; the backend middleware is the real
+// enforcement either way. A failed status request never locks the UI
+// by itself.
+type LicenseGuardState = { blocked: boolean; activationState: string }
+let licenseCache: ({ token: string; at: number } & LicenseGuardState) | null = null
 
 function LicenseGuard({ children }: { children: React.ReactNode }) {
   const token = localStorage.getItem('laverkhata.token')
   const cached =
     token && licenseCache && licenseCache.token === token && Date.now() - licenseCache.at < 60_000
-      ? licenseCache.blocked
+      ? { blocked: licenseCache.blocked, activationState: licenseCache.activationState }
       : null
-  const [blocked, setBlocked] = useState<boolean | null>(token ? cached : false)
+  const [license, setLicense] = useState<LicenseGuardState | null>(
+    token ? cached : { blocked: false, activationState: 'inactive' },
+  )
 
   useEffect(() => {
     if (!token || cached !== null) return
     let cancelled = false
-    api<{ blocked: boolean }>('/api/v1/license-status')
+    api<{ blocked: boolean; activation_state?: string }>('/api/v1/license-status')
       .then((status) => {
-        licenseCache = { token, blocked: Boolean(status.blocked), at: Date.now() }
-        if (!cancelled) setBlocked(Boolean(status.blocked))
+        const next = {
+          blocked: Boolean(status.blocked),
+          activationState: status.activation_state ?? 'approved',
+        }
+        licenseCache = { token, ...next, at: Date.now() }
+        if (!cancelled) setLicense(next)
       })
       .catch(() => {
-        if (!cancelled) setBlocked(false)
+        if (!cancelled) setLicense({ blocked: false, activationState: 'approved' })
       })
     return () => {
       cancelled = true
@@ -72,8 +81,14 @@ function LicenseGuard({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token])
 
-  if (blocked === null) return <PageFallback />
-  if (blocked) return <Navigate to="/subscription-expired" replace />
+  if (license === null) return <PageFallback />
+  if (license.blocked) {
+    const waiting =
+      license.activationState === 'waiting' ||
+      license.activationState === 'rejected' ||
+      license.activationState === 'error'
+    return <Navigate to={waiting ? '/waiting-activation' : '/subscription-expired'} replace />
+  }
   return <>{children}</>
 }
 
@@ -121,6 +136,7 @@ export default function App() {
           <Route path="/manager/login" element={<ManagerLogin />} />
           <Route path="/credentials" element={<LicenseGuard><Credentials /></LicenseGuard>} />
           <Route path="/subscription-expired" element={<SubscriptionExpired />} />
+          <Route path="/waiting-activation" element={<SubscriptionExpired />} />
           <Route path="/invoice/:token" element={<PublicInvoice />} />
           {/* Public invoice by Receipt No, e.g. /INV-000001 (guarded in PublicInvoice) */}
           <Route path="/:invoiceNumber" element={<PublicInvoice />} />

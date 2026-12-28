@@ -19,18 +19,25 @@ use Throwable;
  * Talks to the Laverkhata admin (license) site off the request path.
  *
  * Actions:
- *  - 'check'    scheduled recheck / stale-cache background recheck
- *               (renew-page "Check again" is explicit and runs
- *               synchronously via LicenseService::status(force: true))
- *  - 'login'    owner login: register on first login, else recheck
- *  - 'branding' branding save: register if company/phone changed
+ *  - 'check'    scheduled recheck / stale-cache background recheck.
+ *               Before approval this sends the activation request or
+ *               polls its status; after approval it runs the signed
+ *               license check. (The waiting screen polls every 30
+ *               seconds through LicenseController, and the renew
+ *               page "Check again" is explicit and synchronous.)
+ *  - 'login'    owner login: activation request on first login,
+ *               activation poll while waiting, else license recheck
+ *  - 'branding' branding save: re-send the activation request with
+ *               fresh company/phone while waiting, else recheck
  *
- * Requests only ever read the cached license status (see
- * LicenseService::status()); this job refreshes that cache. On cPanel
- * it runs via the database queue + scheduler cron; locally with
- * QUEUE_CONNECTION=sync it runs after the response (afterResponse).
- * An unreachable admin site is retried with backoff; the cached
- * status and its grace rules keep the POS working meanwhile.
+ * Requests only ever read the stored activation state / cached
+ * license status (see LicenseService::status()); this job refreshes
+ * it. On cPanel it runs via the database queue + scheduler cron;
+ * locally with QUEUE_CONNECTION=sync it runs after the response
+ * (afterResponse). An unreachable admin site is retried with
+ * backoff; the waiting state and the 7-day grace rules keep the POS
+ * behaviour correct meanwhile. A rejected activation is final here:
+ * only the owner's Re-request button sends a new request.
  */
 final class CheckLicense implements ShouldQueue
 {
@@ -55,7 +62,7 @@ final class CheckLicense implements ShouldQueue
     public function handle(LicenseService $license): void
     {
         if (! $license->isEnabled()) {
-            return; // Local development / license not configured.
+            return; // Local development / activation not configured.
         }
 
         $owner = $this->ownerId !== null ? Owner::query()->find($this->ownerId) : null;

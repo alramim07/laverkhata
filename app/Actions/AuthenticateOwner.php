@@ -71,8 +71,9 @@ final class AuthenticateOwner implements Authenticator
 
         $this->auditLogger->record('auth.login_succeeded', 'owner', $owner->id, null, ['ip' => Request::ip()]);
 
-        // SaaS license: queue auto-register on first owner login,
-        // otherwise a background recheck that syncs the store limit.
+        // SaaS license: queue the activation request on first owner
+        // login, an activation poll while waiting, otherwise a
+        // background license recheck that syncs the store limit.
         // Non-blocking: an unreachable admin site never prevents
         // login (grace rules in LicenseService decide blocking on
         // later requests, from the cached status). 

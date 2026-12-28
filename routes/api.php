@@ -48,10 +48,19 @@ Route::prefix('v1')->group(function (): void {
         Route::post('auth/manager-credentials', [AuthController::class, 'managerCredentials']);
         Route::post('auth/manager-logout', [AuthController::class, 'managerLogout']);
 
-        // License status for the frontend guard / renew page. Owner and
-        // manager may both read it; EnsureLicenseActive exempts this
-        // route so it stays reachable while the subscription is blocked.
+        // License status for the frontend guard / blocked screens. Owner
+        // and manager may both read it; EnsureLicenseActive exempts
+        // these routes so they stay reachable while waiting for
+        // activation, after a rejection, or while expired/disabled.
+        // The waiting screen polls license-activation-status every 30
+        // seconds (the POS polls the admin site server-side); the
+        // owner-only re-request sends a fresh activation request
+        // after a rejection.
         Route::get('license-status', [LicenseController::class, 'status']);
+        Route::post('license-activation-status', [LicenseController::class, 'activationStatus'])
+            ->middleware('throttle:30,1');
+        Route::post('license-activation-re-request', [LicenseController::class, 'reRequestActivation'])
+            ->middleware('throttle:5,1');
 
         Route::middleware('must.change.credentials')->get('me', [AuthController::class, 'me']);
         Route::get('owner/summary', [OwnerDashboardController::class, 'summary'])

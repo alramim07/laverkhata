@@ -6,74 +6,128 @@ namespace App\Services;
 
 use App\Jobs\CheckLicense;
 use App\Models\Owner;
+use App\Models\PlatformConfig;
 use Carbon\Carbon;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * Laverkhata POS SaaS license client.
+ * Laverkhata POS SaaS license client (per-POS activation, no shared secret).
  *
- * Talks to the Laverkhata admin (Tools) site:
- *   POST {admin}/api/pos/register      {domain, company_name, phone}
- *   POST {admin}/api/pos/license-check {domain}   (404 = unknown domain)
- * Both return {data: {domain, company_name, phone, store_slots,
- * subscription_type, opening_date, expire_date, renewal_date, status}}.
+ * Activation flow (first owner login / setup on a client subdomain):
+ *   1. This POS generates a sodium sealed-box keypair
+ *      (sodium_crypto_box_keypair) and a random poll token. The private
+ *      key and the poll token are stored encrypted with Crypt in the
+ *      platform_configs table; the public key is stored as base64.
+ *   2. POST {admin}/api/pos/activation-request
+ *        {domain, company_name, phone, public_key, poll_token_hash}
+ *      where poll_token_hash is the sha256 hex of the poll token. The
+ *      POS is then blocked with a "Waiting for activation" screen.
+ *   3. While waiting, the SPA polls this POS every 30 seconds and this
+ *      service polls the admin server-side:
+ *      POST {admin}/api/pos/activation-status {domain, poll_token}
+ *      Answers: pending / rejected / approved. An approved answer
+ *      carries encrypted_secret: the per-POS secret sealed to this
+ *      POS public key (sodium_crypto_box_seal). Only this POS can open
+ *      it (sodium_crypto_box_seal_open); the secret is then stored
+ *      encrypted with Crypt and the keypair / poll token are deleted.
+ *      A rejected answer blocks with an "Activation rejected" screen;
+ *      the owner may re-request, which generates a fresh keypair and
+ *      poll token and sends a new activation request.
  *
- * Requests are signed: X-Laverkhata-Timestamp carries the unix time
- * and X-Laverkhata-Signature is the HMAC-SHA256 of
- * "{timestamp}.{raw_json_body}" with the shared master secret (the
- * admin verifies a 5-minute window, so captured requests cannot be
- * replayed later). X-Laverkhata-Domain carries this client's domain.
- * The secret itself is never sent and never logged.
+ * License check (after approval):
+ *   POST {admin}/api/pos/license-check {domain}
+ *   Signed with this POS own secret: signing_key is the sha256 hex of
+ *   the secret, X-Laverkhata-Timestamp carries the unix time and
+ *   X-Laverkhata-Signature is hash_hmac('sha256',
+ *   "{timestamp}.{raw_json_body}", signing_key).
+ *   X-Laverkhata-Domain carries this client domain. The secret itself
+ *   is never sent and never logged. A 403 "revoked" answer (or an
+ *   unknown domain) clears the stored secret and returns the POS to
+ *   the activation request / waiting state with fresh keys.
  *
- * Behaviour:
- *  - Local bypass: no admin URL / secret, or a localhost domain, means
- *    the license is inactive and never blocks the POS.
- *  - The last good admin response is cached (default cache store:
- *    file/database) with its checked_at time. Normal requests
- *    (middleware, license-status) only read that cache; background
- *    HTTP check/register runs in the queued CheckLicense job (owner
- *    login, branding save, stale-cache recheck, hourly schedule).
- *    The one exception is an explicit forced check
- *    (status(force: true), the renew-page "Check again" button):
- *    the user is waiting for that answer, so it runs synchronously
- *    and returns the fresh status in the same response.
- *  - Fail-open grace: if the admin site is unreachable, a last-known
- *    active license keeps working for grace_days (7) after the last
- *    successful check, and a client that has never been checked is
- *    never locked out by a network problem. An admin answer of
- *    expired/disabled is cached and blocks the POS.
- *  - store_slots from the admin is synced to owners.store_limit.
+ * Activation mode: LAVERKHATA_ADMIN_URL is set AND either an explicit
+ * LAVERKHATA_DOMAIN that is not plain localhost (for example
+ * store1.localhost for a local test, or shop.example.com in
+ * production), or a non-localhost request / APP_URL host. Plain
+ * localhost without an explicit domain is a bypass: the license is
+ * inactive, never blocks and never calls the admin site.
+ *
+ * Behaviour after approval is unchanged from the previous client:
+ * daily cached status, owner-login recheck, synchronous forced check
+ * ("Check again"), 7-day fail-open grace when the admin site is
+ * unreachable, expired/disabled blocks the POS, and store_slots from
+ * the admin is synced to owners.store_limit. Normal requests only
+ * read the cached status / stored activation state; HTTP work runs in
+ * the queued CheckLicense job, on the explicit waiting-screen poll,
+ * and on a forced check.
+ *
+ * If ext-sodium is missing, activation stops in a clear error state
+ * (blocked screen + log) instead of crashing the app. An already
+ * approved POS keeps working without sodium, because license checks
+ * only need the stored secret.
  *
  * Nothing here throws to the caller: license problems must never break
  * login or a page load.
  */
 final class LicenseService
 {
-    /** Admin statuses that block the POS. */
+    /** Admin statuses that block the POS after approval. */
     private const BLOCKED_STATUSES = [
         'expired', 'disabled', 'suspended', 'inactive', 'cancelled', 'canceled',
     ];
 
+    /** Exact hosts that are always local development. */
     private const LOCAL_DOMAINS = ['localhost', '127.0.0.1', '::1'];
+
+    // platform_configs keys holding the per-POS activation state.
+    private const KEY_DOMAIN = 'license.domain';
+    private const KEY_STATE = 'license.activation_state';
+    private const KEY_PUBLIC_KEY = 'license.public_key';
+    private const KEY_PRIVATE_KEY = 'license.private_key_encrypted';
+    private const KEY_POLL_TOKEN = 'license.poll_token_encrypted';
+    private const KEY_SECRET = 'license.secret_encrypted';
+    private const KEY_REQUEST_SENT_AT = 'license.request_sent_at';
+    private const KEY_ERROR = 'license.error';
+
+    private const STATE_KEYS = [
+        self::KEY_DOMAIN,
+        self::KEY_STATE,
+        self::KEY_PUBLIC_KEY,
+        self::KEY_PRIVATE_KEY,
+        self::KEY_POLL_TOKEN,
+        self::KEY_SECRET,
+        self::KEY_REQUEST_SENT_AT,
+        self::KEY_ERROR,
+    ];
+
+    private const SODIUM_MISSING_MESSAGE = 'Activation cannot continue because the PHP sodium extension is missing on this server. Please contact Laverkhata support.';
+
+    /** @var array<string, ?string>|null */
+    private ?array $stateCache = null;
+
+    private bool $stateLoadFailed = false;
 
     /**
      * Current license status.
      *
-     * Normal call (middleware, page loads): cache only, never calls
-     * the admin site, so requests stay fast even when it is slow or
-     * down. A missing/stale cache queues a background CheckLicense
-     * job after the response and 'checking' is true in the result.
+     * Normal call (middleware, page loads): reads the stored
+     * activation state / cached license status only, never calls the
+     * admin site. Before approval that means a blocked waiting /
+     * rejected / error status; a missing activation request queues a
+     * background CheckLicense job after the response.
      *
-     * Forced call (renew-page "Check again", ?force=1): the user
-     * explicitly asked and is waiting, so the admin-site check (or
-     * register, for an unknown domain) runs synchronously and the
-     * fresh status is returned in this response, including grace /
-     * grace-expired handling when the admin site is unreachable.
+     * Forced call (renew-page "Check again", ?force=1): runs
+     * synchronously. Before approval it polls the activation status
+     * (sending the activation request first if needed); after
+     * approval it rechecks the license. A rejected activation is not
+     * polled or re-requested automatically.
      *
-     * @return array{enabled: bool, active: bool, blocked: bool, status: string, domain: ?string, company_name: ?string, phone: ?string, store_slots: ?int, subscription_type: ?string, opening_date: ?string, expire_date: ?string, renewal_date: ?string, checked_at: ?string, grace: bool, checking: bool}
+     * @return array<string, mixed>
      */
     public function status(bool $force = false, ?Owner $owner = null): array
     {
@@ -85,6 +139,33 @@ final class LicenseService
             $status = $this->refresh(owner: $owner);
             unset($status['_reachable']);
             $status['checking'] = false;
+
+            return $status;
+        }
+
+        $state = $this->state();
+        if ($this->stateLoadFailed) {
+            return $this->activationStatus('error', 'License storage is not ready on this server. Please contact Laverkhata support.');
+        }
+
+        if (! $this->hasUsableSecret($state)) {
+            if (($state[self::KEY_SECRET] ?? null) !== null) {
+                // A secret is stored but cannot be decrypted (for
+                // example APP_KEY changed): clear error, owner can
+                // re-request activation with fresh keys.
+                return $this->activationStatus('error', 'The stored license secret could not be decrypted on this server. Please contact Laverkhata support.');
+            }
+
+            $activationState = $this->activationState($state);
+            $status = $this->activationStatus($activationState, $state[self::KEY_ERROR] ?? null);
+
+            // No request sent yet (fresh install, or the admin site
+            // was unreachable on first login): queue the background
+            // job that sends it. The waiting screen also polls, so
+            // activation still proceeds if the queue is not running.
+            if ($activationState === 'waiting' && ($state[self::KEY_REQUEST_SENT_AT] ?? null) === null) {
+                $status['checking'] = $this->queueCheck($owner);
+            }
 
             return $status;
         }
@@ -131,11 +212,15 @@ final class LicenseService
     }
 
     /**
-     * Check with the admin site now (HTTP). Called by the queued
+     * Talk to the admin site now (HTTP). Called by the queued
      * CheckLicense job, the scheduler, and an explicit forced
      * status() ("Check again") — never by normal page loads.
-     * The result carries an internal '_reachable' flag so the job can
-     * retry when the admin site is down.
+     *
+     * Before approval this polls the activation status (sending the
+     * activation request first when needed). After approval it runs
+     * the signed license check. The result carries an internal
+     * '_reachable' flag so the job can retry when the admin site is
+     * down.
      *
      * @return array<string, mixed> same shape as status(), plus _reachable
      */
@@ -145,66 +230,63 @@ final class LicenseService
             return $this->inactiveStatus();
         }
 
-        $cached = $this->cached();
-
-        if (! $force && $cached !== null && $this->isFresh($cached['checked_at'])) {
-            return [...$this->present($cached['data'], $cached['checked_at']), '_reachable' => true];
-        }
-
-        // Do not hammer an unreachable admin site: after a failed
-        // attempt, non-forced checks reuse the grace result for an
-        // hour. Queued jobs force the check and retry with backoff.
-        if (! $force && $this->recentlyAttempted()) {
-            return [...$this->graceStatus($cached), '_reachable' => false];
-        }
-
-        $result = $this->post('/api/pos/license-check', ['domain' => $this->domain()]);
-
-        if ($result['outcome'] === 'ok') {
-            return [...$this->remember($result['data'], $owner), '_reachable' => true];
-        }
-
-        if ($result['outcome'] === 'unknown') {
-            // The admin site does not know this domain yet: register it
-            // (first owner login / fresh client deployment).
-            $registered = $this->remoteRegister($owner);
-            if ($registered !== null) {
-                return [...$this->remember($registered, $owner), '_reachable' => true];
-            }
-        }
-
-        $this->markAttempted();
-
-        return [...$this->graceStatus($cached), '_reachable' => false];
+        return $this->withActivationLock(fn (): array => $this->refreshLocked($owner, $force));
     }
 
     /**
-     * Register (or re-register) this client with the admin site now
-     * (HTTP). Called by the queued CheckLicense job and by a forced
-     * status() when the admin site does not know this domain yet.
+     * Poll the activation status now (waiting-screen poll, called by
+     * the SPA through LicenseController). Sends the activation
+     * request first when it has not been sent yet. Only meaningful
+     * before approval; after approval it returns the current status,
+     * and a rejected / error state is returned without calling the
+     * admin site (re-request is an explicit owner action).
      *
      * @return array<string, mixed> same shape as status(), plus _reachable
      */
-    public function register(?Owner $owner = null): array
+    public function pollActivation(?Owner $owner = null): array
     {
         if (! $this->isEnabled()) {
             return $this->inactiveStatus();
         }
 
-        $data = $this->remoteRegister($owner);
-        if ($data !== null) {
-            return [...$this->remember($data, $owner), '_reachable' => true];
-        }
-
-        $this->markAttempted();
-
-        return [...$this->graceStatus($this->cached()), '_reachable' => false];
+        return $this->withActivationLock(fn (): array => $this->pollActivationLocked($owner));
     }
 
     /**
-     * Owner login hook: queue a register (first login) or recheck.
-     * The HTTP call happens in the CheckLicense job after the login
-     * response, never inside the login request. Never throws.
+     * Owner action on the rejected / error screen: generate a fresh
+     * keypair and poll token and send a new activation request.
+     * While a request is already waiting this is a no-op, so keys are
+     * never rotated under a pending approval.
+     *
+     * @return array<string, mixed> same shape as status(), plus _reachable
+     */
+    public function reRequestActivation(?Owner $owner = null): array
+    {
+        if (! $this->isEnabled()) {
+            return $this->inactiveStatus();
+        }
+
+        return $this->withActivationLock(function () use ($owner): array {
+            $state = $this->state(true);
+
+            if ($this->hasUsableSecret($state)) {
+                return [...$this->graceStatus($this->cached()), '_reachable' => true];
+            }
+
+            if ($this->activationState($state) === 'waiting'
+                && ($state[self::KEY_REQUEST_SENT_AT] ?? null) !== null) {
+                return [...$this->activationStatus('waiting'), '_reachable' => true];
+            }
+
+            return $this->sendActivationRequestLocked($owner, freshKeys: true);
+        });
+    }
+
+    /**
+     * Owner login hook: queue activation (first login), an activation
+     * poll (waiting), or a license recheck (approved). The HTTP call
+     * happens in the CheckLicense job after the login response, never
+     * inside the login request. Never throws.
      */
     public function onOwnerLogin(Owner $owner): void
     {
@@ -216,27 +298,20 @@ final class LicenseService
     }
 
     /**
-     * Job-side owner-login sync: register on first login, otherwise
-     * force a fresh license check.
+     * Job-side owner-login sync.
      *
      * @return array<string, mixed>
      */
     public function refreshOnOwnerLogin(?Owner $owner): array
     {
-        if (! $this->isEnabled()) {
-            return $this->inactiveStatus();
-        }
-
-        return $this->cached() === null
-            ? $this->register($owner)
-            : $this->refresh(owner: $owner);
+        return $this->refresh(owner: $owner);
     }
 
     /**
-     * Branding hook: when the owner saves company name / notification
-     * number, queue a sync so the admin site gets the same company
-     * and phone. HTTP happens in the CheckLicense job, never inside
-     * the branding-save request. Never throws.
+     * Branding hook: queue a license sync after the owner saves
+     * company name / notification number. HTTP happens in the
+     * CheckLicense job, never inside the branding-save request.
+     * Never throws.
      */
     public function onBrandingSaved(Owner $owner): void
     {
@@ -248,8 +323,10 @@ final class LicenseService
     }
 
     /**
-     * Job-side branding sync: register when company/phone changed
-     * (or nothing is cached yet), otherwise force a fresh check.
+     * Job-side branding sync. The activation request carries the
+     * company name / phone, so a branding save before approval
+     * re-sends it with the fresh values; after approval this is a
+     * normal signed license check (store-slot sync).
      *
      * @return array<string, mixed>
      */
@@ -259,33 +336,48 @@ final class LicenseService
             return $this->inactiveStatus();
         }
 
-        $cached = $this->cached();
-        $company = $this->companyName($owner);
-        $phone = $this->phone($owner);
+        return $this->withActivationLock(function () use ($owner): array {
+            $state = $this->state(true);
 
-        if ($cached === null
-            || ($cached['data']['company_name'] ?? null) !== $company
-            || ($cached['data']['phone'] ?? null) !== $phone) {
-            return $this->register($owner);
-        }
+            if (! $this->hasUsableSecret($state)
+                && $this->activationState($state) === 'waiting'
+                && ($state[self::KEY_REQUEST_SENT_AT] ?? null) !== null) {
+                // Same keypair and poll token, fresh company/phone.
+                $this->setStateValue(self::KEY_REQUEST_SENT_AT, null);
 
-        return $this->refresh(owner: $owner);
+                return $this->sendActivationRequestLocked($owner, freshKeys: false);
+            }
+
+            return $this->refreshLocked($owner);
+        });
     }
 
+    /**
+     * Activation mode: an admin URL is configured and this install is
+     * a real client domain. An explicit LAVERKHATA_DOMAIN counts even
+     * when it is a *.localhost name (local activation test); plain
+     * localhost / 127.0.0.1 never activates. Without an explicit
+     * domain, any localhost-ish request / APP_URL host is a bypass.
+     */
     public function isEnabled(): bool
     {
+        if ($this->adminUrl() === null) {
+            return false;
+        }
+
+        $explicit = $this->explicitDomain();
+        if ($explicit !== null) {
+            return ! in_array($explicit, self::LOCAL_DOMAINS, true);
+        }
+
         $domain = $this->domain();
 
-        return $this->adminUrl() !== null
-            && $this->secret() !== null
-            && $domain !== null
-            && ! in_array($domain, self::LOCAL_DOMAINS, true)
-            && ! str_ends_with($domain, '.localhost');
+        return $domain !== null && ! $this->isLocalHost($domain);
     }
 
     public function domain(): ?string
     {
-        $configured = $this->normalizeDomain((string) (config('license.domain') ?? ''));
+        $configured = $this->explicitDomain();
         if ($configured !== null) {
             return $configured;
         }
@@ -306,49 +398,401 @@ final class LicenseService
     }
 
     // ------------------------------------------------------------------
+    // Activation (callers hold the activation lock)
+    // ------------------------------------------------------------------
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function pollActivationLocked(?Owner $owner): array
+    {
+        $state = $this->state(true);
+        if ($this->stateLoadFailed) {
+            return [...$this->activationStatus('error', 'License storage is not ready on this server. Please contact Laverkhata support.'), '_reachable' => false];
+        }
+
+        if ($this->hasUsableSecret($state)) {
+            return [...$this->graceStatus($this->cached()), '_reachable' => true];
+        }
+
+        if (($state[self::KEY_SECRET] ?? null) !== null) {
+            return [...$this->activationStatus('error', 'The stored license secret could not be decrypted on this server. Please contact Laverkhata support.'), '_reachable' => true];
+        }
+
+        $activationState = $this->activationState($state);
+        if ($activationState === 'rejected' || $activationState === 'error') {
+            // No automatic polling or re-request after a rejection or
+            // a hard error; the owner uses the Re-request button.
+            return [...$this->activationStatus($activationState, $state[self::KEY_ERROR] ?? null), '_reachable' => true];
+        }
+
+        if (($state[self::KEY_REQUEST_SENT_AT] ?? null) === null
+            || ($state[self::KEY_PUBLIC_KEY] ?? null) === null
+            || ($state[self::KEY_POLL_TOKEN] ?? null) === null) {
+            return $this->sendActivationRequestLocked($owner, freshKeys: false);
+        }
+
+        $pollToken = $this->decryptStateValue($state[self::KEY_POLL_TOKEN]);
+        if ($pollToken === null) {
+            return $this->failActivation('The stored activation token could not be decrypted on this server. Please contact Laverkhata support.');
+        }
+
+        $result = $this->post('/api/pos/activation-status', [
+            'domain' => $this->domain(),
+            'poll_token' => $pollToken,
+        ]);
+
+        if ($result['outcome'] === 'unknown') {
+            // The admin site does not know this request (for example
+            // its database was reset): send the request again with
+            // the same keypair and poll token.
+            $this->setStateValue(self::KEY_REQUEST_SENT_AT, null);
+
+            return $this->sendActivationRequestLocked($owner, freshKeys: false);
+        }
+
+        return $this->handleActivationResponse($result, $owner);
+    }
+
+    /**
+     * Generate keys when needed and POST the activation request.
+     *
+     * @return array<string, mixed>
+     */
+    private function sendActivationRequestLocked(?Owner $owner, bool $freshKeys): array
+    {
+        $owner ??= $this->firstOwner();
+        $state = $this->state(true);
+
+        if (! $this->sodiumAvailable()) {
+            return $this->failActivation(self::SODIUM_MISSING_MESSAGE);
+        }
+
+        $needsKeys = $freshKeys
+            || ($state[self::KEY_PUBLIC_KEY] ?? null) === null
+            || ($state[self::KEY_PRIVATE_KEY] ?? null) === null
+            || ($state[self::KEY_POLL_TOKEN] ?? null) === null;
+
+        if ($needsKeys) {
+            try {
+                $keypair = sodium_crypto_box_keypair();
+                $publicKey = sodium_crypto_box_publickey($keypair);
+                $privateKey = sodium_crypto_box_secretkey($keypair);
+                sodium_memzero($keypair);
+                $pollToken = bin2hex(random_bytes(32));
+            } catch (Throwable $e) {
+                Log::error('Could not generate activation keypair.', ['error' => $e->getMessage()]);
+
+                return $this->failActivation('Activation keys could not be generated on this server. Please contact Laverkhata support.');
+            }
+
+            // A fresh keypair invalidates any previously stored
+            // secret: it was sealed to the old key (or revoked).
+            $this->clearStateValues([
+                self::KEY_SECRET,
+                self::KEY_REQUEST_SENT_AT,
+                self::KEY_ERROR,
+            ]);
+            $this->setStateValue(self::KEY_DOMAIN, $this->domain());
+            $this->setStateValue(self::KEY_PUBLIC_KEY, base64_encode($publicKey));
+            $this->setStateValue(self::KEY_PRIVATE_KEY, Crypt::encryptString(base64_encode($privateKey)));
+            $this->setStateValue(self::KEY_POLL_TOKEN, Crypt::encryptString($pollToken));
+            $this->setStateValue(self::KEY_STATE, 'waiting');
+            sodium_memzero($privateKey);
+            $state = $this->state(true);
+        }
+
+        $pollToken = $this->decryptStateValue($state[self::KEY_POLL_TOKEN] ?? null);
+        if ($pollToken === null) {
+            return $this->failActivation('The stored activation token could not be decrypted on this server. Please contact Laverkhata support.');
+        }
+
+        $result = $this->post('/api/pos/activation-request', [
+            'domain' => $this->domain(),
+            'company_name' => $this->companyName($owner),
+            'phone' => $this->phone($owner),
+            'public_key' => (string) $state[self::KEY_PUBLIC_KEY],
+            'poll_token_hash' => hash('sha256', $pollToken),
+        ]);
+
+        if ($result['outcome'] === 'ok') {
+            $this->setStateValue(self::KEY_REQUEST_SENT_AT, now()->toIso8601String());
+            $this->setStateValue(self::KEY_ERROR, null);
+        }
+
+        return $this->handleActivationResponse($result, $owner);
+    }
+
+    /**
+     * Shared handling of activation-request / activation-status
+     * answers: pending, rejected, or approved with encrypted_secret.
+     *
+     * @param  array{outcome: string, data: array<string, mixed>}  $result
+     * @return array<string, mixed>
+     */
+    private function handleActivationResponse(array $result, ?Owner $owner): array
+    {
+        if ($result['outcome'] === 'unreachable') {
+            // Stay waiting; the waiting screen keeps polling and the
+            // queued job retries with backoff.
+            return [...$this->activationStatus('waiting'), '_reachable' => false];
+        }
+
+        $data = $result['data'];
+        $answer = strtolower(trim((string) ($data['activation_status'] ?? $data['status'] ?? '')));
+
+        if ($result['outcome'] === 'revoked' || $answer === 'rejected') {
+            $this->setStateValue(self::KEY_STATE, 'rejected');
+            $this->setStateValue(self::KEY_ERROR, null);
+            Log::warning('POS activation was rejected by the admin site.', ['domain' => $this->domain()]);
+
+            return [...$this->activationStatus('rejected'), '_reachable' => true];
+        }
+
+        if ($answer === 'approved' || $answer === 'active' || isset($data['encrypted_secret'])) {
+            return $this->processApproval($data, $owner);
+        }
+
+        // pending / waiting / no explicit status: still waiting.
+        $this->setStateValue(self::KEY_STATE, 'waiting');
+
+        return [...$this->activationStatus('waiting'), '_reachable' => true];
+    }
+
+    /**
+     * Open the sealed per-POS secret, store it encrypted, drop the
+     * activation keypair and poll token, and present the license.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function processApproval(array $data, ?Owner $owner): array
+    {
+        $owner ??= $this->firstOwner();
+        $state = $this->state(true);
+
+        if (! $this->sodiumAvailable()) {
+            return $this->failActivation(self::SODIUM_MISSING_MESSAGE);
+        }
+
+        $encryptedSecret = $data['encrypted_secret'] ?? null;
+        $cipher = is_string($encryptedSecret) ? base64_decode($encryptedSecret, true) : false;
+        $publicKey = base64_decode((string) ($state[self::KEY_PUBLIC_KEY] ?? ''), true);
+        $privateKeyEncoded = $this->decryptStateValue($state[self::KEY_PRIVATE_KEY] ?? null);
+        $privateKey = $privateKeyEncoded !== null ? base64_decode($privateKeyEncoded, true) : false;
+
+        $secret = false;
+        if ($cipher !== false && $cipher !== '' && $publicKey !== false && $privateKey !== false) {
+            try {
+                $keypair = sodium_crypto_box_keypair_from_secretkey_and_publickey($privateKey, $publicKey);
+                $secret = sodium_crypto_box_seal_open($cipher, $keypair);
+                sodium_memzero($keypair);
+            } catch (Throwable $e) {
+                Log::error('Activation secret decryption failed.', ['error' => $e->getMessage()]);
+                $secret = false;
+            }
+        }
+
+        if (! is_string($secret) || $secret === '') {
+            // Sealed to a different key, or corrupt: never store it.
+            // The owner can re-request with a fresh keypair.
+            Log::error('Activation secret could not be opened with this POS keypair.', [
+                'domain' => $this->domain(),
+            ]);
+
+            return $this->failActivation('Activation could not be completed on this server. Please contact Laverkhata support.');
+        }
+
+        $this->setStateValue(self::KEY_DOMAIN, $this->domain());
+        $this->setStateValue(self::KEY_SECRET, Crypt::encryptString($secret));
+        $this->setStateValue(self::KEY_STATE, 'approved');
+        $this->clearStateValues([
+            self::KEY_PUBLIC_KEY,
+            self::KEY_PRIVATE_KEY,
+            self::KEY_POLL_TOKEN,
+            self::KEY_REQUEST_SENT_AT,
+            self::KEY_ERROR,
+        ]);
+        sodium_memzero($secret);
+
+        $data['status'] = 'active';
+        $data['domain'] = is_string($data['domain'] ?? null) ? $data['domain'] : $this->domain();
+        $data['company_name'] = $data['company_name'] ?? $this->companyName($owner);
+        $data['phone'] = $data['phone'] ?? $this->phone($owner);
+        unset($data['encrypted_secret']);
+
+        Log::info('POS activation approved; per-POS license secret stored.', ['domain' => $this->domain()]);
+
+        return [...$this->remember($data, $owner), '_reachable' => true];
+    }
+
+    /**
+     * Revoked / unknown domain after approval: clear the secret and
+     * cached status, then send a fresh activation request.
+     *
+     * @return array<string, mixed>
+     */
+    private function reactivateLocked(?Owner $owner, string $reason): array
+    {
+        Log::warning('POS license revoked or unknown; returning to activation.', [
+            'domain' => $this->domain(),
+            'reason' => $reason,
+        ]);
+
+        try {
+            Cache::forget($this->cacheKey());
+            Cache::forget($this->attemptKey());
+        } catch (Throwable) {
+            // Best-effort; the stored secret is cleared below either way.
+        }
+
+        return $this->sendActivationRequestLocked($owner, freshKeys: true);
+    }
+
+    /**
+     * refresh() body for callers that already hold the lock.
+     *
+     * @return array<string, mixed>
+     */
+    private function refreshLocked(?Owner $owner, bool $force = true): array
+    {
+        $state = $this->state(true);
+        if ($this->stateLoadFailed) {
+            return [...$this->activationStatus('error', 'License storage is not ready on this server. Please contact Laverkhata support.'), '_reachable' => false];
+        }
+
+        if (! $this->hasUsableSecret($state)) {
+            return $this->pollActivationLocked($owner);
+        }
+
+        $cached = $this->cached();
+
+        if (! $force && $cached !== null && $this->isFresh($cached['checked_at'])) {
+            return [...$this->present($cached['data'], $cached['checked_at']), '_reachable' => true];
+        }
+
+        // Do not hammer an unreachable admin site: after a failed
+        // attempt, non-forced checks reuse the grace result for an
+        // hour. Queued jobs force the check and retry with backoff.
+        if (! $force && $this->recentlyAttempted()) {
+            return [...$this->graceStatus($cached), '_reachable' => false];
+        }
+
+        $result = $this->post('/api/pos/license-check', ['domain' => $this->domain()], $this->signingKey($state));
+
+        if ($result['outcome'] === 'ok') {
+            if (strtolower((string) ($result['data']['status'] ?? '')) === 'revoked') {
+                return $this->reactivateLocked($owner, 'revoked');
+            }
+
+            return [...$this->remember($result['data'], $owner), '_reachable' => true];
+        }
+
+        if ($result['outcome'] === 'revoked' || $result['outcome'] === 'unknown') {
+            return $this->reactivateLocked($owner, $result['outcome']);
+        }
+
+        $this->markAttempted();
+
+        return [...$this->graceStatus($cached), '_reachable' => false];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function failActivation(string $message): array
+    {
+        $this->setStateValue(self::KEY_DOMAIN, $this->domain());
+        $this->setStateValue(self::KEY_STATE, 'error');
+        $this->setStateValue(self::KEY_ERROR, $message);
+        Log::error('POS activation error state.', [
+            'domain' => $this->domain(),
+            'error' => $message,
+        ]);
+
+        return [...$this->activationStatus('error', $message), '_reachable' => true];
+    }
+
+    /**
+     * Serialize activation / license HTTP work so two queued jobs (or
+     * a job and a waiting-screen poll) can never generate competing
+     * keypairs. On lock timeout the current stored status is returned
+     * and the other worker's result stands.
+     *
+     * @param  callable(): array<string, mixed>  $callback
+     * @return array<string, mixed>
+     */
+    private function withActivationLock(callable $callback): array
+    {
+        try {
+            $lock = Cache::lock($this->cacheKey().'.activation-lock', 20);
+        } catch (Throwable) {
+            return $callback();
+        }
+
+        $acquired = false;
+        try {
+            return $lock->block(5, function () use ($callback, &$acquired): array {
+                $acquired = true;
+
+                return $callback();
+            });
+        } catch (LockTimeoutException) {
+            $state = $this->state(true);
+            $status = $this->hasUsableSecret($state)
+                ? $this->graceStatus($this->cached())
+                : $this->activationStatus($this->activationState($state), $state[self::KEY_ERROR] ?? null);
+            $status['checking'] = true;
+
+            return [...$status, '_reachable' => true];
+        } catch (Throwable $e) {
+            if ($acquired) {
+                throw $e;
+            }
+            // The lock store itself failed (for example cache_locks
+            // not migrated yet): run without the lock rather than
+            // breaking the request. Activation requests are
+            // idempotent for the same keypair and poll token.
+            Log::warning('License activation lock unavailable; continuing without it.', [
+                'error' => $e->getMessage(),
+            ]);
+
+            return $callback();
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Admin site calls
     // ------------------------------------------------------------------
 
     /**
-     * @return array<string, mixed>|null admin data, or null when the
-     *         registration did not succeed (unreachable / rejected)
-     */
-    private function remoteRegister(?Owner $owner): ?array
-    {
-        $owner ??= $this->firstOwner();
-
-        $result = $this->post('/api/pos/register', [
-            'domain' => $this->domain(),
-            'company_name' => $this->companyName($owner),
-            'phone' => $this->phone($owner),
-        ]);
-
-        return $result['outcome'] === 'ok' ? $result['data'] : null;
-    }
-
-    /**
-     * Signed POST to the admin site.
+     * POST to the admin site. Activation calls are unsigned (the poll
+     * token / its hash authenticate them); the license check passes
+     * the per-POS signing key and is HMAC-signed. Payloads and
+     * response bodies are never logged: they can carry the poll token
+     * or the sealed secret.
      *
      * @param  array<string, mixed>  $payload
-     * @return array{outcome: 'ok'|'unknown'|'unreachable', data: array<string, mixed>}
+     * @return array{outcome: 'ok'|'unknown'|'revoked'|'unreachable', data: array<string, mixed>}
      */
-    private function post(string $path, array $payload): array
+    private function post(string $path, array $payload, ?string $signingKey = null): array
     {
         $rawBody = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         if ($rawBody === false) {
             return ['outcome' => 'unreachable', 'data' => []];
         }
 
-        $timestamp = (string) time();
+        $headers = ['X-Laverkhata-Domain' => (string) $this->domain()];
+        if ($signingKey !== null) {
+            $timestamp = (string) time();
+            $headers['X-Laverkhata-Timestamp'] = $timestamp;
+            $headers['X-Laverkhata-Signature'] = hash_hmac('sha256', $timestamp.'.'.$rawBody, $signingKey);
+        }
 
         try {
             $response = Http::timeout(max(1, (int) config('license.timeout', 5)))
                 ->acceptJson()
-                ->withHeaders([
-                    'X-Laverkhata-Timestamp' => $timestamp,
-                    'X-Laverkhata-Signature' => hash_hmac('sha256', $timestamp.'.'.$rawBody, (string) $this->secret()),
-                    'X-Laverkhata-Domain' => (string) $this->domain(),
-                ])
+                ->withHeaders($headers)
                 ->withBody($rawBody, 'application/json')
                 ->post($this->adminUrl().$path);
         } catch (Throwable $e) {
@@ -360,21 +804,195 @@ final class LicenseService
             return ['outcome' => 'unreachable', 'data' => []];
         }
 
-        if ($response->status() === 404) {
-            return ['outcome' => 'unknown', 'data' => []];
+        $json = $response->json();
+        $json = is_array($json) ? $json : [];
+        $data = $this->responseData($json);
+        $errorCode = strtolower(trim((string) ($data['error'] ?? $data['code'] ?? '')));
+
+        if ($response->status() === 403 && $errorCode === 'revoked') {
+            return ['outcome' => 'revoked', 'data' => $data];
         }
 
-        $data = $response->json('data');
-        if ($response->successful() && is_array($data)) {
+        // A clear contract answer counts even on a non-200 status
+        // (for example a rejected activation or an expired license
+        // returned as 403 with the status in the body).
+        $answerStatus = strtolower(trim((string) ($data['activation_status'] ?? $data['status'] ?? '')));
+        if (in_array($answerStatus, ['pending', 'waiting', 'rejected', 'approved', 'active', ...self::BLOCKED_STATUSES], true)
+            && (isset($data['encrypted_secret']) || $answerStatus !== 'active' || str_ends_with($path, 'license-check'))) {
+            return ['outcome' => 'ok', 'data' => $data];
+        }
+
+        if ($response->status() === 404) {
+            return ['outcome' => 'unknown', 'data' => $data];
+        }
+
+        if ($response->successful()) {
             return ['outcome' => 'ok', 'data' => $data];
         }
 
         Log::warning('License admin site returned an unexpected response.', [
             'path' => $path,
             'status' => $response->status(),
+            'error' => $errorCode !== '' ? $errorCode : null,
         ]);
 
-        return ['outcome' => 'unreachable', 'data' => []];
+        return ['outcome' => 'unreachable', 'data' => $data];
+    }
+
+    /**
+     * Accept the admin answer fields at the top level, under "data",
+     * or under "data.license" / "license", so the exact envelope
+     * does not matter as long as the field names match the contract.
+     *
+     * @param  array<string, mixed>  $json
+     * @return array<string, mixed>
+     */
+    private function responseData(array $json): array
+    {
+        $data = is_array($json['data'] ?? null) ? $json['data'] : [];
+        $license = is_array($data['license'] ?? null)
+            ? $data['license']
+            : (is_array($json['license'] ?? null) ? $json['license'] : []);
+
+        $merged = array_merge($license, $json, $data);
+        unset($merged['data'], $merged['license']);
+
+        return $merged;
+    }
+
+    // ------------------------------------------------------------------
+    // Stored activation state (platform_configs)
+    // ------------------------------------------------------------------
+
+    /**
+     * @return array<string, ?string>
+     */
+    private function state(bool $fresh = false): array
+    {
+        if (! $fresh && $this->stateCache !== null) {
+            return $this->stateCache;
+        }
+
+        $this->stateLoadFailed = false;
+
+        try {
+            $values = PlatformConfig::query()
+                ->whereIn('key', self::STATE_KEYS)
+                ->pluck('value', 'key')
+                ->all();
+        } catch (Throwable $e) {
+            $this->stateLoadFailed = true;
+            Log::error('Could not read license activation state.', ['error' => $e->getMessage()]);
+            $values = [];
+        }
+
+        $state = [];
+        foreach (self::STATE_KEYS as $key) {
+            $value = $values[$key] ?? null;
+            $state[$key] = is_string($value) && $value !== '' ? $value : null;
+        }
+
+        // State belongs to one domain. A different configured domain
+        // is a different client: its activation starts from scratch
+        // (the old values are overwritten by the next request).
+        $storedDomain = $state[self::KEY_DOMAIN];
+        if ($storedDomain !== null && $storedDomain !== $this->domain()) {
+            $state = array_fill_keys(self::STATE_KEYS, null);
+        }
+
+        return $this->stateCache = $state;
+    }
+
+    private function setStateValue(string $key, ?string $value): void
+    {
+        try {
+            PlatformConfig::set($key, $value);
+        } catch (Throwable $e) {
+            $this->stateLoadFailed = true;
+            Log::error('Could not store license activation state.', [
+                'key' => $key,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        if ($this->stateCache !== null) {
+            $this->stateCache[$key] = $value !== null && $value !== '' ? $value : null;
+            if ($key === self::KEY_DOMAIN) {
+                // The memo may still hold the previous domain values.
+                $this->stateCache = null;
+            }
+        }
+    }
+
+    /**
+     * @param  array<int, string>  $keys
+     */
+    private function clearStateValues(array $keys): void
+    {
+        foreach ($keys as $key) {
+            $this->setStateValue($key, null);
+        }
+    }
+
+    private function decryptStateValue(?string $encrypted): ?string
+    {
+        if ($encrypted === null || $encrypted === '') {
+            return null;
+        }
+
+        try {
+            return Crypt::decryptString($encrypted);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * @param  array<string, ?string>  $state
+     */
+    private function hasUsableSecret(array $state): bool
+    {
+        return $this->decryptStateValue($state[self::KEY_SECRET] ?? null) !== null;
+    }
+
+    /**
+     * signing_key = sha256 hex of the per-POS secret.
+     *
+     * @param  array<string, ?string>  $state
+     */
+    private function signingKey(array $state): string
+    {
+        $secret = (string) $this->decryptStateValue($state[self::KEY_SECRET] ?? null);
+        $signingKey = hash('sha256', $secret);
+        if ($secret !== '') {
+            sodium_memzero($secret);
+        }
+
+        return $signingKey;
+    }
+
+    /**
+     * @param  array<string, ?string>  $state
+     */
+    private function activationState(array $state): string
+    {
+        $stored = strtolower(trim((string) ($state[self::KEY_STATE] ?? '')));
+        if (in_array($stored, ['waiting', 'rejected', 'error'], true)) {
+            return $stored;
+        }
+
+        if (! $this->sodiumAvailable()) {
+            return 'error';
+        }
+
+        return 'waiting';
+    }
+
+    private function sodiumAvailable(): bool
+    {
+        return extension_loaded('sodium')
+            && function_exists('sodium_crypto_box_keypair')
+            && function_exists('sodium_crypto_box_seal_open');
     }
 
     // ------------------------------------------------------------------
@@ -389,6 +1007,7 @@ final class LicenseService
      */
     private function remember(array $data, ?Owner $owner): array
     {
+        unset($data['encrypted_secret']);
         $checkedAt = now()->toIso8601String();
 
         try {
@@ -430,7 +1049,8 @@ final class LicenseService
     private function graceStatus(?array $cached): array
     {
         if ($cached === null) {
-            // Never checked and admin unreachable: do not lock the
+            // Approved once (a secret is stored) but no cached answer
+            // and the admin site is unreachable: do not lock the
             // client out because of a network problem; retry later.
             return $this->present([], null, statusOverride: 'unknown', grace: true);
         }
@@ -473,6 +1093,9 @@ final class LicenseService
         $blocked = $blockedOverride ?? $this->isBlockedData($data);
         $status = $statusOverride
             ?? (is_string($data['status'] ?? null) && $data['status'] !== '' ? strtolower($data['status']) : 'unknown');
+        if ($status === 'approved') {
+            $status = 'active';
+        }
 
         // A known expire date in the past is expired, even if the last
         // admin answer still said active.
@@ -485,6 +1108,9 @@ final class LicenseService
             'active' => ! $blocked,
             'blocked' => $blocked,
             'status' => $status,
+            'activation_state' => 'approved',
+            'activation_required' => false,
+            'message' => null,
             'domain' => is_string($data['domain'] ?? null) ? $data['domain'] : $this->domain(),
             'company_name' => $data['company_name'] ?? null,
             'phone' => $data['phone'] ?? null,
@@ -502,6 +1128,45 @@ final class LicenseService
     }
 
     /**
+     * Blocked status before approval: waiting, rejected, or error.
+     *
+     * @return array<string, mixed>
+     */
+    private function activationStatus(string $activationState, ?string $message = null): array
+    {
+        if ($activationState === 'error' && ($message === null || $message === '')) {
+            $message = $this->sodiumAvailable()
+                ? 'Activation could not be completed on this server. Please contact Laverkhata support.'
+                : self::SODIUM_MISSING_MESSAGE;
+        }
+
+        return [
+            'enabled' => true,
+            'active' => false,
+            'blocked' => true,
+            'status' => match ($activationState) {
+                'rejected' => 'activation_rejected',
+                'error' => 'activation_error',
+                default => 'waiting_activation',
+            },
+            'activation_state' => $activationState,
+            'activation_required' => true,
+            'message' => $message,
+            'domain' => $this->domain(),
+            'company_name' => null,
+            'phone' => null,
+            'store_slots' => null,
+            'subscription_type' => null,
+            'opening_date' => null,
+            'expire_date' => null,
+            'renewal_date' => null,
+            'checked_at' => null,
+            'grace' => false,
+            'checking' => false,
+        ];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function inactiveStatus(): array
@@ -511,6 +1176,9 @@ final class LicenseService
             'active' => true,
             'blocked' => false,
             'status' => 'inactive',
+            'activation_state' => 'inactive',
+            'activation_required' => false,
+            'message' => null,
             'domain' => $this->domain(),
             'company_name' => null,
             'phone' => null,
@@ -677,11 +1345,15 @@ final class LicenseService
         return rtrim($url, '/');
     }
 
-    private function secret(): ?string
+    private function explicitDomain(): ?string
     {
-        $secret = (string) (config('license.secret') ?? '');
+        return $this->normalizeDomain((string) (config('license.domain') ?? ''));
+    }
 
-        return $secret !== '' ? $secret : null;
+    private function isLocalHost(string $domain): bool
+    {
+        return in_array($domain, self::LOCAL_DOMAINS, true)
+            || str_ends_with($domain, '.localhost');
     }
 
     private function normalizeDomain(string $value): ?string

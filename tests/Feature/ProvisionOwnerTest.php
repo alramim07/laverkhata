@@ -22,7 +22,7 @@ class ProvisionOwnerTest extends TestCase
         $owner = $result['owner'];
 
         $this->assertInstanceOf(Owner::class, $owner);
-        $this->assertSame(1, $owner->store_limit);
+        $this->assertSame(2, $owner->store_limit);
         $this->assertTrue($owner->must_change_password);
         $this->assertSame('shop-one', $owner->subdomain);
         $this->assertTrue(Hash::check($result['password'], $owner->password));
@@ -43,7 +43,7 @@ class ProvisionOwnerTest extends TestCase
         $this->assertDatabaseHas('owners', [
             'email' => 'command@example.test',
             'subdomain' => 'command-shop',
-            'store_limit' => 1,
+            'store_limit' => 2,
             'must_change_password' => 1,
         ]);
     }

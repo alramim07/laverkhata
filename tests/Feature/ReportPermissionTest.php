@@ -35,7 +35,7 @@ class ReportPermissionTest extends TestCase
         $this->app['auth']->forgetGuards();
 
         $this->withToken($token)->getJson('/api/v1/reports/profit?store_id='.$store->id)
-            ->assertStatus(401);
+            ->assertStatus(403);
     }
 
     public function test_owner_can_access_profit_report(): void

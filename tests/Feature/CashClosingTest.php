@@ -51,7 +51,7 @@ class CashClosingTest extends TestCase
 
         $this->withToken($token)->postJson('/api/v1/expenses/'.$expense->id.'/approve', [
             'store_id' => $store->id,
-        ])->assertStatus(401);
+        ])->assertStatus(403);
 
         $this->assertSame('pending', $expense->fresh()->status);
     }

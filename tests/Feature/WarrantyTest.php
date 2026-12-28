@@ -116,7 +116,7 @@ class WarrantyTest extends TestCase
         // Manager cannot approve
         $this->withToken($token)->postJson('/api/v1/sale-returns/'.$returnId.'/approve', [
             'store_id' => $store->id,
-        ])->assertStatus(401);
+        ])->assertStatus(403);
     }
 
     public function test_claim_transitions_warranty_status(): void

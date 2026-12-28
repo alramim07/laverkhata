@@ -149,7 +149,7 @@ Core POS, inventory, finance, reporting, and security workflows are implemented 
 
 ### 1. Requirements
 
-- PHP **8.2 or 8.3** (8.3 recommended) with extensions: `bcmath`, `ctype`, `curl`, `dom`, `fileinfo`, `gd`, `intl`, `json`, `mbstring`, `openssl`, `pdo_mysql`, `tokenizer`, `xml`, `zip`
+- PHP **8.2 or 8.3** (8.3 recommended) with extensions: `bcmath`, `ctype`, `curl`, `dom`, `fileinfo`, `gd`, `intl`, `json`, `mbstring`, `openssl`, `pdo_mysql`, `sodium`, `tokenizer`, `xml`, `zip`. The `sodium` extension is required for POS activation (sealed-box keypair); without it the POS stops on an activation error screen instead of crashing
 - MariaDB **10.6+** or MySQL **8.0+**
 - Composer 2.x (on the server, or upload `vendor/` built locally with the same PHP version)
 - Node.js 20+ / npm 10+ **on your PC only** — the frontend is built locally and uploaded; the server does not need Node
@@ -194,15 +194,16 @@ SESSION_DRIVER=database
 CACHE_STORE=database
 QUEUE_CONNECTION=database
 
-# License / Tools Management connection (see step 7)
+# Activation / Tools Management connection (see step 7).
+# There is no shared secret to set: this POS activates with its own
+# keypair and receives its own secret after approval.
 LAVERKHATA_ADMIN_URL=https://example.com
-LAVERKHATA_LICENSE_SECRET=<same long random secret as Tools Management>
 LAVERKHATA_DOMAIN=shop.example.com
 ```
 
 - `APP_DEBUG` must be `false` in production.
 - Never commit `.env` or paste real secrets into chat, tickets, or screenshots.
-- Generate the license secret once (for example `php -r "echo bin2hex(random_bytes(32));"`) and use the **identical** value in Tools Management and in every client POS `.env`. It stays server-side only.
+- There is **no shared license secret** in `.env` anymore (remove any old `LAVERKHATA_LICENSE_SECRET` line). Each POS generates its own sodium keypair on first owner login, sends an activation request, and after approval stores its own secret encrypted in its database. Never copy one client's database or `APP_KEY` to another client.
 
 ### 5. Install, migrate, and set permissions
 
@@ -235,19 +236,32 @@ Heavy work (invoice SMS, license checks) runs in the background queue, and daily
 - If `php artisan schedule:list` already shows a `queue:work` entry, keep only the `schedule:run` cron — do not run two workers.
 - No Redis or long-running process is needed; the queue uses the database (`QUEUE_CONNECTION=database`).
 - Without the queue cron, invoice SMS and license refreshes will sit in the `jobs` table and never send.
-- `schedule:list` does include `queue:work --stop-when-empty` every minute, so the single `schedule:run` cron is enough. Background license checks and invoice SMS are queued; the renew-page **Check again** button (`?force=1`) is explicit and runs synchronously so it answers immediately. Details, local sync fallback, and what stays synchronous (PDF/export/import/image re-encode): `docs/queue-and-scheduler.md`. 
+- `schedule:list` does include `queue:work --stop-when-empty` every minute, so the single `schedule:run` cron is enough. Background license checks and invoice SMS are queued; the waiting-for-activation screen polls every 30 seconds only while waiting, and the renew-page **Check again** button (`?force=1`) is explicit and runs synchronously so it answers immediately. Details, local sync fallback, and what stays synchronous (PDF/export/import/image re-encode): `docs/queue-and-scheduler.md`. 
 
-### 7. Connect to Tools Management (license)
+### 7. Activate with Tools Management (license)
 
-1. Deploy Tools Management first (see its README) on the main domain, with the same `LAVERKHATA_LICENSE_SECRET`.
-2. In this POS `.env`, set `LAVERKHATA_ADMIN_URL` to the Tools Management URL (HTTPS, no trailing path) and `LAVERKHATA_DOMAIN` to this client's subdomain.
-3. Run `php artisan config:cache` after any `.env` change.
-4. Open the POS and log in as the owner once. The POS registers itself automatically and appears in Tools Management → **POS** with 2 store slots and a 1-month expiry. Edit slots/renewal amount there; use **Extend +1 Month / +1 Year** after payment and **Disable/Enable** when needed.
-5. Localhost / `127.0.0.1` and installs without the admin URL/secret never block — that is only for local development.
+Activation is per POS and needs no shared secret. The POS generates a sodium sealed-box keypair on this server, sends an activation request, and stays on a **Waiting for activation** screen until you approve it in Tools Management. Approval delivers this POS its own secret sealed to that keypair; only this POS can open it. The secret is stored encrypted in the POS database (`platform_configs`) and signs later license checks. Full contract and states: `docs/activation.md`.
+
+1. Deploy Tools Management first (see its README) on the main domain.
+2. In this POS `.env`, set `LAVERKHATA_ADMIN_URL` to the Tools Management URL (HTTPS, no trailing path) and `LAVERKHATA_DOMAIN` to this client's subdomain. Remove any old `LAVERKHATA_LICENSE_SECRET` line; it is no longer used.
+3. Run `php artisan config:cache` after any `.env` change, and confirm the PHP `sodium` extension is enabled (`php -m` lists `sodium`).
+4. Open the POS and log in as the owner once. The POS sends its activation request (domain, company name, notification number) and shows **Waiting for activation** with the domain and Laverkhata contact details. The screen polls automatically every 30 seconds while waiting; the public invoice link stays viewable, everything else is blocked for owner and managers.
+5. In Tools Management, approve the activation request for this domain and set store slots, subscription type and expiry/renewal dates. Within about 30 seconds the POS opens by itself and the store-slot limit is synced. If you reject the request, the POS shows **Activation rejected**; the owner can use **Re-request activation** there after you are ready to approve.
+6. After approval, license checks are signed with this POS own secret: daily cached check, owner-login recheck, and the renew-page **Check again** button. If Tools Management is unreachable, a last-known active license keeps working for 7 days. Expired/disabled subscriptions block the POS with the renew page. If you revoke a POS in Tools Management, it clears its secret and returns to **Waiting for activation** with a fresh request.
+7. Plain localhost / `127.0.0.1` without an explicit `LAVERKHATA_DOMAIN`, and installs without `LAVERKHATA_ADMIN_URL`, never block and never call the admin site — that is only for local development.
+
+**Local activation test (Tools on port 8000, POS on port 8080):** set in the POS `.env`:
+
+```dotenv
+LAVERKHATA_ADMIN_URL=http://localhost:8000
+LAVERKHATA_DOMAIN=store1.localhost
+```
+
+The explicit `store1.localhost` domain turns activation on locally even though the POS itself is opened on localhost. Log in as the owner, approve `store1.localhost` in the local Tools Management, and the waiting screen opens within about 30 seconds. Remove both lines (or the domain line) to return to the normal localhost bypass.
 
 ### 8. First-login setup inside the POS
 
-1. Log in with the provisioned owner account and change the temporary credentials immediately.
+1. After activation approval (step 7), log in with the provisioned owner account and change the temporary credentials immediately. While waiting for activation the POS stays on the waiting screen, so credential setup happens after approval.
 2. Settings: set company name/logo, **Notification Number** (subscription expiry SMS), and store Retail Address / Email / Hotline for invoices.
 3. Settings → SMS: enable SMS, choose the provider (BulkSMS BD / Alpha SMS / Custom API), enter the shop's own gateway API key and sender ID, then send a test invoice SMS.
 4. Create stores and manager accounts, add payment options, and confirm the store-slot limit matches Tools Management.
@@ -269,7 +283,7 @@ php artisan audit:verify
 php artisan integrity:verify
 ```
 
-Then in the browser: owner login, manager login, create a test invoice (stock decreases, SMS arrives, public invoice link `https://shop.example.com/INV-000001` opens), and confirm the client appears in Tools Management → POS.
+Then in the browser: owner login, manager login, create a test invoice (stock decreases, SMS arrives, public invoice link `https://shop.example.com/INV-000001` opens), and confirm the client is approved/active in Tools Management with the right store slots.
 
 ### 11. Backups
 
@@ -302,6 +316,8 @@ php artisan up
 - **500 error / blank page:** check `storage/logs/laravel.log`; confirm document root is `public/`, PHP version/extensions, and `storage/` + `bootstrap/cache/` permissions. Temporarily set `APP_DEBUG=true` only while debugging, then turn it off and re-run `php artisan config:cache`.
 - **Old UI after update:** re-upload `public/build`, then hard-refresh (Ctrl+F5). The build output is not in git.
 - **SMS not sending:** confirm the queue cron is running, check `php artisan queue:failed`, then verify SMS settings, gateway balance, and sender ID.
-- **POS shows subscription expired:** check Tools Management → POS (status/expiry), confirm both `.env` secrets match, both sites use HTTPS, and server clocks are synced. Use **Check again** on the expired page after extending.
-- **Client not appearing in Tools Management:** owner must log in once after `LAVERKHATA_ADMIN_URL` / secret / domain are set and config is cached; check the queue cron and logs.
+- **POS shows subscription expired:** check Tools Management (status/expiry), confirm `LAVERKHATA_ADMIN_URL` / `LAVERKHATA_DOMAIN` are correct, both sites use HTTPS, and server clocks are synced. Use **Check again** on the expired page after extending. There is no shared secret to match anymore.
+- **POS stuck on Waiting for activation:** approve the request for this exact domain in Tools Management. Check the queue cron and `storage/logs/laravel.log`; the waiting screen also polls every 30 seconds, so approval should open the POS within about 30 seconds.
+- **POS shows Activation rejected / Activation error:** rejected means the request was rejected in Tools Management — the owner can use **Re-request activation** once you are ready to approve. An activation error usually means the PHP `sodium` extension is missing or `APP_KEY` changed; enable `sodium`, restore the original `APP_KEY`, then re-request.
+- **Activation request not appearing in Tools Management:** owner must log in once after `LAVERKHATA_ADMIN_URL` / `LAVERKHATA_DOMAIN` are set and config is cached; check the queue cron, the waiting screen poll, and logs. For a local test the domain must be explicit, for example `LAVERKHATA_DOMAIN=store1.localhost` with `LAVERKHATA_ADMIN_URL=http://localhost:8000`.
 - **Migration error about duplicate manager email/username:** rename the duplicates first, then re-run `php artisan migrate --force`.

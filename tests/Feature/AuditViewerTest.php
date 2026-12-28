@@ -30,7 +30,7 @@ class AuditViewerTest extends TestCase
         $this->app['auth']->forgetGuards();
 
         $this->withToken($token)->getJson('/api/v1/audit?store_id='.$store->id)
-            ->assertStatus(401);
+            ->assertStatus(403);
     }
 
     public function test_owner_can_read_audit_log(): void
@@ -71,7 +71,7 @@ class AuditViewerTest extends TestCase
         $this->withToken($token)->postJson('/api/v1/settings', [
             'store_id' => $store->id,
             'vat_rate' => '0.0500',
-        ])->assertStatus(401);
+        ])->assertStatus(403);
     }
 
     /**

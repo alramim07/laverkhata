@@ -50,7 +50,7 @@ class SaleReturnTest extends TestCase
 
         $this->withToken($token)->postJson('/api/v1/sale-returns/'.$saleReturn->id.'/approve', [
             'store_id' => $store->id,
-        ])->assertStatus(401);
+        ])->assertStatus(403);
 
         $this->assertSame('pending', $saleReturn->fresh()->status);
     }

@@ -15,6 +15,7 @@ use App\Models\TillSession;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
 final class ManagerController extends Controller
 {
@@ -57,15 +58,21 @@ final class ManagerController extends Controller
         $owner = $request->user();
         $store = Store::query()->findOrFail($request->string('store_id')->toString());
 
-        $result = $this->createManager->execute(
-            $owner,
-            $store,
-            $request->string('name')->toString(),
-            $request->string('email')->toString(),
-            $request->string('username')->toString(),
-            $request->input('password'),
-            $request->input('pin'),
-        );
+        try {
+            $result = $this->createManager->execute(
+                $owner,
+                $store,
+                $request->string('name')->toString(),
+                $request->string('email')->toString(),
+                $request->string('username')->toString(),
+                $request->input('password'),
+                $request->input('pin'),
+            );
+        } catch (InvalidArgumentException $e) {
+            // Weak/duplicate PIN, malformed PIN, or an email/username that
+            // is already in use: a client error, not a 500.
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         $manager = $result['manager'];
 

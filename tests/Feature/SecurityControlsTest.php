@@ -89,9 +89,15 @@ class SecurityControlsTest extends TestCase
 
     public function test_check_sql_safety_command_runs_and_reports(): void
     {
-        // The command runs and reports unsafe patterns (exit code 1 if found, 0 if clean)
-        // Our codebase has some raw queries in dashboard controllers which are intentional
-        // The important thing is the command runs without crashing
-        $this->artisan('sql:safety');
+        // The command reports unsafe patterns (exit code 1 if found, 0 if clean);
+        // it scans app/ including its own pattern list, so do not pin exit 0.
+        // Assert it really runs, prints its scan banner, and exits 0 or 1.
+        $exitCode = \Illuminate\Support\Facades\Artisan::call('sql:safety');
+
+        $this->assertContains($exitCode, [0, 1]);
+        $this->assertStringContainsString(
+            'Scanning for unsafe SQL patterns...',
+            \Illuminate\Support\Facades\Artisan::output(),
+        );
     }
 }

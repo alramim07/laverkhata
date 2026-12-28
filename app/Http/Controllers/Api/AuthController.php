@@ -61,8 +61,9 @@ final class AuthController extends Controller
 
         $this->auditLogger->record('auth.credentials_updated', 'owner', $owner->id, null, ['email' => $owner->email]);
 
-        // Owner setup just completed: make sure this client is
-        // registered with the Laverkhata admin (non-blocking).
+        // Owner setup just completed: make sure this client has
+        // requested activation / rechecked its license with the
+        // Laverkhata admin (non-blocking).
         $this->license->onOwnerLogin($owner);
 
         return response()->json(['message' => 'Credentials updated.']);

@@ -69,7 +69,11 @@ class InvoiceConcurrencyTest extends TestCase
             'net_amount' => '1.0000',
             'serialized_unit_ids' => [$unit->id],
         ]];
-        $payments = [['method' => 'cash', 'amount' => '200.0000']];
+        // One serialized unit at sale_price 100.0000, no discount/VAT, so
+        // the server-calculated total is 100.00 and the payment must match
+        // it (overpayment is rejected, so the unlocked call must not fail
+        // on payment instead of succeeding on the last unit).
+        $payments = [['method' => 'cash', 'amount' => '100.0000']];
 
         try {
             $competingFailed = false;

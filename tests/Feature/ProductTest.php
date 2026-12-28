@@ -92,7 +92,7 @@ class ProductTest extends TestCase
             ->assertJsonValidationErrors(['imei']);
     }
 
-    public function test_manager_product_resource_hides_cost(): void
+    public function test_manager_product_resource_shows_cost(): void
     {
         [$owner, $store] = $this->store('cost-store');
         TenantContext::set($store);
@@ -118,7 +118,8 @@ class ProductTest extends TestCase
             ->getJson('/api/v1/products?store_id='.$store->id)
             ->assertOk();
 
-        $this->assertNull($response->json('data.0.purchase_price'));
+        // Managers see purchase_price too (owner decision).
+        $this->assertSame('100.0000', $response->json('data.0.purchase_price'));
         $this->assertSame('150.0000', $response->json('data.0.sale_price'));
         $this->assertSame($product->id, $response->json('data.0.id'));
 
