@@ -329,6 +329,7 @@ th,td{border:1px solid #ccc;padding:7px;text-align:left} th{background:#f0f6fc}
           </div>
         ) : (
           <>
+            <Pagination position="top" page={safePage} total={filtered.length} onPageChange={setPage} />
             <div className="overflow-x-auto">
               <table className="min-w-full text-left text-sm">
                 <thead className="border-b border-silver-muted/60 text-text-muted">
@@ -339,7 +340,7 @@ th,td{border:1px solid #ccc;padding:7px;text-align:left} th{background:#f0f6fc}
                     <th className="pb-3 pr-4 font-medium text-ink-dark">IMEI</th>
                     <th className="pb-3 pr-4 font-medium text-ink-dark">Qty</th>
                     <th className="pb-3 pr-4 font-medium text-ink-dark">Amount</th>
-                    <th className="pb-3 pr-4 font-medium text-ink-dark">Status</th>
+                    <th className="pb-3 pr-4 text-center font-medium text-ink-dark">Status</th>
                     <th className="pb-3 pr-4 font-medium text-ink-dark">Remarks</th>
                     <th className="pb-3 pr-4 font-medium text-ink-dark">Deleted By</th>
                     <th className="pb-3 font-medium text-ink-dark">Returned At</th>
@@ -356,11 +357,7 @@ th,td{border:1px solid #ccc;padding:7px;text-align:left} th{background:#f0f6fc}
                         <td className="py-3 pr-4 text-text-muted">{item.imei || '—'}</td>
                         <td className="py-3 pr-4 font-semibold text-ink-dark">{item.quantity ?? 1}</td>
                         <td className="py-3 pr-4 text-text-muted">{(Number(item.amount) || 0).toFixed(2)}</td>
-                        <td className="py-3 pr-4">
-                          <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${label === 'Added to Stock' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
-                            {label}
-                          </span>
-                        </td>
+                        <td className="py-3 pr-4 text-center text-ink-dark">{label}</td>
                         <td className="max-w-[180px] truncate py-3 pr-4 text-text-muted" title={item.remarks || item.reason || ''}>
                           {item.remarks || item.reason || '—'}
                         </td>

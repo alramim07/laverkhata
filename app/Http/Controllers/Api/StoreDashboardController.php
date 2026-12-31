@@ -106,7 +106,10 @@ final class StoreDashboardController extends Controller
             'store' => ['id' => $store->id, 'name' => $store->name, 'slug' => $store->slug],
             'this_month' => [
                 'total_sales' => number_format((float) $salesMonth, 2, '.', ''),
-                'net_profit' => $isOwner ? number_format((float) $this->calculateNetProfit($store), 2, '.', '') : '0.00',
+                // Net Profit is shown to owner and manager alike; a manager
+                // only ever reaches their own store (resolveStore), so this
+                // is always their own store's monthly profit.
+                'net_profit' => number_format((float) $this->calculateNetProfit($store, $monthStart), 2, '.', ''),
                 'invoice_due' => number_format($this->invoiceDue($store, $monthStart), 2, '.', ''),
                 'total_sell_return' => number_format((float) \App\Models\SaleReturn::query()
                     ->where('store_id', $store->id)
@@ -121,7 +124,9 @@ final class StoreDashboardController extends Controller
                 'expense' => number_format((float) \App\Models\Expense::query()
                     ->where('store_id', $store->id)
                     ->where('status', 'approved')
-                    ->where('created_at', '>=', $yearStart)
+                    // Expense period is expense_date, not the day the row
+                    // was entered (same rule as Owner Business Report).
+                    ->whereRaw('COALESCE(expense_date, DATE(created_at)) >= ?', [$yearStart->toDateString()])
                     ->sum('amount'), 2, '.', ''),
             ],
             'sales_last_30_days' => collect($charts['daily_sales_last_30_days'])
@@ -171,7 +176,12 @@ final class StoreDashboardController extends Controller
         return DB::table('sale_items')
             ->join('sale_invoices', 'sale_items.sale_invoice_id', '=', 'sale_invoices.id')
             ->join('products', 'sale_items.product_id', '=', 'products.id')
-            ->leftJoin('brands', 'products.brand_id', '=', 'brands.id')
+            // Brands are owner-wide; the owner condition keeps another
+            // owner's brand name out of this store's chart.
+            ->leftJoin('brands', function ($join) use ($store): void {
+                $join->on('products.brand_id', '=', 'brands.id')
+                    ->where('brands.owner_id', '=', $store->owner_id);
+            })
             ->whereNotIn('sale_invoices.status', self::EXCLUDED_INVOICE_STATUSES)
             ->where('sale_items.store_id', $store->id)
             ->where('sale_items.created_at', '>=', $from)
@@ -310,25 +320,48 @@ final class StoreDashboardController extends Controller
             ->toArray();
     }
 
-    private function calculateNetProfit(Store $store): string
+    private function calculateNetProfit(Store $store, ?\Illuminate\Support\Carbon $from = null): string
     {
-        // Simplified: revenue - cogs - expenses (returned invoices excluded from revenue)
-        $revenue = $this->saleInvoices($store)->sum('total_amount');
-        $cogs = $this->calculateCOGS($store);
-        $expenses = \App\Models\Expense::query()
+        // Revenue - COGS - expenses for the period (all-time when $from is
+        // null). Returned/void/cancelled invoices excluded throughout.
+        // A loss stays negative instead of being clamped to zero.
+        $revenueQuery = $this->saleInvoices($store);
+        $expenseQuery = \App\Models\Expense::query()
             ->where('store_id', $store->id)
-            ->where('status', 'approved')
-            ->sum('amount');
-        
-        return (string) max(0, $revenue - $cogs - $expenses);
+            ->where('status', 'approved');
+        if ($from !== null) {
+            $revenueQuery->where('created_at', '>=', $from);
+            // expense_date decides the period; created_at is only the
+            // entry day (demo/backdated expenses must not land in the
+            // month they were typed in).
+            $expenseQuery->whereRaw('COALESCE(expense_date, DATE(created_at)) >= ?', [$from->toDateString()]);
+        }
+
+        return (string) ((float) $revenueQuery->sum('total_amount')
+            - (float) $this->calculateCOGS($store, $from)
+            - (float) $expenseQuery->sum('amount'));
     }
 
-    private function calculateCOGS(Store $store): string
+    private function calculateCOGS(Store $store, ?\Illuminate\Support\Carbon $from = null): string
     {
-        $sum = DB::table('stock_ledgers')
-            ->where('store_id', $store->id)
-            ->whereIn('type', ['sale', 'return_out', 'adjustment_out', 'damage', 'lost'])
-            ->sum(DB::raw('CAST(quantity_delta AS DECIMAL(10,4)) * unit_cost'));
+        // Sale movements carry a negative quantity_delta, so ABS() is
+        // required; without it COGS was negative and inflated profit.
+        $query = DB::table('stock_ledgers')
+            ->join('sale_invoices', 'stock_ledgers.source_id', '=', 'sale_invoices.id')
+            ->where('stock_ledgers.store_id', $store->id)
+            ->where('stock_ledgers.type', 'sale')
+            ->where('stock_ledgers.source_type', 'sale_invoice')
+            ->whereNotIn('sale_invoices.status', self::EXCLUDED_INVOICE_STATUSES);
+        if ($from !== null) {
+            // COGS belongs to the invoice's period, same as revenue.
+            // Filtering by the ledger row's created_at pulled COGS of
+            // older (backdated/demo) invoices into the current month
+            // while their revenue stayed in the old month, producing a
+            // huge fake loss.
+            $query->where('sale_invoices.created_at', '>=', $from);
+        }
+
+        $sum = $query->sum(DB::raw('ABS(CAST(stock_ledgers.quantity_delta AS DECIMAL(10,4))) * COALESCE(stock_ledgers.unit_cost, 0)'));
 
         return (string) $sum;
     }

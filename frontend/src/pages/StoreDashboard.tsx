@@ -93,6 +93,7 @@ export default function StoreDashboard() {
             <h2 className="text-sm font-semibold uppercase tracking-wider text-brand-deep">This Month</h2>
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <MetricCard label="Total Sales" value={month.total_sales ?? '0.00'} />
+              {/* Net Profit is shown to owner and manager alike. */}
               <MetricCard label="Net Profit" value={month.net_profit ?? '0.00'} />
               <MetricCard label="Invoice Due" value={month.invoice_due ?? '0.00'} />
               <MetricCard label="Total Sell Return" value={month.total_sell_return ?? '0.00'} />

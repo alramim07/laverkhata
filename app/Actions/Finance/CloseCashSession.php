@@ -14,6 +14,7 @@ use App\Models\PaymentAccount;
 use App\Models\SaleInvoice;
 use App\Models\SaleReturn;
 use App\Models\Store;
+use App\Services\JournalService;
 use App\Tenancy\TenantContext;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -23,6 +24,7 @@ final class CloseCashSession
     public function __construct(
         private readonly AuditLogger $audit,
         private readonly AlertOwner $alertOwner,
+        private readonly JournalService $journal,
     ) {
     }
 
@@ -71,6 +73,19 @@ final class CloseCashSession
             $session->closed_by = $owner->getAuthIdentifier();
             $session->closed_at = now();
             $session->save();
+
+            // Cash shortage/overage journal (zero difference posts
+            // nothing), same transaction as the close.
+            $this->journal->postCashSessionDifference(
+                (string) $owner->id,
+                $store,
+                (string) $session->id,
+                (string) $difference,
+                [
+                    'created_by' => (string) $owner->getAuthIdentifier(),
+                    'created_by_type' => 'owner',
+                ],
+            );
 
             $this->audit->record('cash.session_closed', 'cash_register_session', $session->id, null, [
                 'opening_cash' => $openingCash,

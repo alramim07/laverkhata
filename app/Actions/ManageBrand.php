@@ -8,7 +8,6 @@ use App\Contracts\AuditLogger;
 use App\Models\Brand;
 use App\Models\Manager;
 use App\Models\Owner;
-use App\Models\Store;
 use Illuminate\Auth\Access\AuthorizationException;
 use InvalidArgumentException;
 
@@ -19,46 +18,59 @@ final class ManageBrand
     }
 
     /**
-     * Owner may add a brand to any of their stores; a manager may add
-     * one only to their own store (same rule as suppliers).
+     * Create an owner-wide brand. The owner creates it once with no
+     * store; a manager creates it for their store's owner, so it is
+     * immediately shared with every store of that owner.
+     *
+     * Re-adding a previously removed (soft-deleted) name restores that
+     * row instead of inserting a duplicate, because the database keeps
+     * one row per owner + name.
      */
-    public function create(Owner|Manager $actor, Store $store, string $name): Brand
+    public function create(Owner|Manager $actor, string $name): Brand
     {
-        $this->assertActorCanManageStore($actor, $store);
+        $ownerId = $this->ownerIdFor($actor);
+        $cleanName = Brand::cleanName($name);
 
-        $brand = Brand::query()->create([
-            'owner_id' => $store->owner_id,
-            'store_id' => $store->id,
-            'name' => trim($name),
-            'status' => 'active',
-        ]);
+        $removed = Brand::query()
+            ->onlyTrashed()
+            ->forOwner($ownerId)
+            ->whereRaw('LOWER(name) = ?', [Brand::normalizeName($cleanName)])
+            ->first();
+
+        if ($removed !== null) {
+            $removed->restore();
+            $removed->update(['name' => $cleanName, 'status' => 'active']);
+            $brand = $removed;
+        } else {
+            $brand = Brand::query()->create([
+                'owner_id' => $ownerId,
+                'name' => $cleanName,
+                'status' => 'active',
+            ]);
+        }
 
         $this->auditLogger->record('brand.created', 'brand', $brand->id, null, [
             'name' => $brand->name,
-            'store_id' => $store->id,
+            'owner_id' => $ownerId,
+            'store_id' => $actor instanceof Manager ? $actor->store_id : null,
         ]);
 
         return $brand;
     }
 
-    /** Rename a brand. Owner: any of their stores. Manager: own store only. */
+    /** Rename a brand. Owner: any of their brands. Manager: their owner's brands. */
     public function update(Owner|Manager $actor, Brand $brand, string $name): Brand
     {
-        if ($actor instanceof Owner && $brand->owner_id !== $actor->id) {
-            throw new AuthorizationException('You may not edit this brand.');
-        }
-        if ($actor instanceof Manager
-            && ($actor->owner_id !== $brand->owner_id
-                || (string) $actor->store_id !== (string) $brand->store_id)) {
+        if ($this->ownerIdFor($actor) !== (string) $brand->owner_id) {
             throw new AuthorizationException('You may not edit this brand.');
         }
 
         $before = ['name' => $brand->name];
-        $brand->update(['name' => trim($name)]);
+        $brand->update(['name' => Brand::cleanName($name)]);
 
         $this->auditLogger->record('brand.updated', 'brand', $brand->id, $before, [
             'name' => $brand->name,
-            'store_id' => $brand->store_id,
+            'owner_id' => $brand->owner_id,
         ]);
 
         return $brand;
@@ -66,11 +78,11 @@ final class ManageBrand
 
     public function archive(Owner $owner, Brand $brand): Brand
     {
-        if ($brand->owner_id !== $owner->id) {
+        if ((string) $brand->owner_id !== (string) $owner->id) {
             throw new AuthorizationException('You may not archive this brand.');
         }
 
-        if ($brand->products()->exists()) {
+        if ($brand->isInUse()) {
             throw new InvalidArgumentException('BRAND_IN_USE');
         }
 
@@ -79,20 +91,25 @@ final class ManageBrand
 
         $this->auditLogger->record('brand.archived', 'brand', $brand->id, $before, [
             'status' => 'archived',
+            'owner_id' => $brand->owner_id,
         ]);
 
         return $brand;
     }
 
-    private function assertActorCanManageStore(Owner|Manager $actor, Store $store): void
+    private function ownerIdFor(Owner|Manager $actor): string
     {
-        if ($actor instanceof Owner && $store->owner_id !== $actor->id) {
-            throw new AuthorizationException('This store does not belong to the owner.');
+        if ($actor instanceof Owner) {
+            return (string) $actor->id;
         }
-        if ($actor instanceof Manager
-            && ($actor->owner_id !== $store->owner_id
-                || (string) $actor->store_id !== (string) $store->id)) {
-            throw new AuthorizationException('You may only manage brands for your own store.');
+
+        // Manager rows may have a null owner_id (older records): fall
+        // back to the owner of the manager's store, like suppliers.
+        $ownerId = $actor->owner_id ?? $actor->store?->owner_id;
+        if ($ownerId === null) {
+            throw new AuthorizationException('You may not manage brands.');
         }
+
+        return (string) $ownerId;
     }
 }

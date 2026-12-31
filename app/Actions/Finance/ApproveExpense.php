@@ -7,12 +7,17 @@ namespace App\Actions\Finance;
 use App\Contracts\AuditLogger;
 use App\Models\Expense;
 use App\Models\Owner;
+use App\Services\JournalService;
 use App\Tenancy\TenantContext;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 final class ApproveExpense
 {
-    public function __construct(private readonly AuditLogger $audit)
+    public function __construct(
+        private readonly AuditLogger $audit,
+        private readonly JournalService $journal,
+    )
     {
     }
 
@@ -28,16 +33,29 @@ final class ApproveExpense
             throw new InvalidArgumentException('Cannot approve your own expense.');
         }
 
-        $expense->status = 'approved';
-        $expense->approved_by = $approver->getAuthIdentifier();
-        $expense->save();
+        return DB::transaction(function () use ($expense, $approver): Expense {
+            $expense->status = 'approved';
+            $expense->approved_by = $approver->getAuthIdentifier();
+            $expense->save();
 
-        $this->audit->record('expense.approved', 'expense', $expense->id, ['status' => 'pending'], [
-            'status' => 'approved',
-            'approved_by' => (string) $approver->getAuthIdentifier(),
-        ]);
+            // Legacy pending expense becomes real on approval: post
+            // its journal now, same transaction. (New expenses are
+            // approved at create and journal there; the source-id
+            // idempotency in JournalService prevents any double post.
+            // A rejected expense never had a journal, so reject needs
+            // no reversal.)
+            $this->journal->postExpense($expense, TenantContext::store(), [
+                'created_by' => (string) $approver->getAuthIdentifier(),
+                'created_by_type' => 'owner',
+            ]);
 
-        return $expense;
+            $this->audit->record('expense.approved', 'expense', $expense->id, ['status' => 'pending'], [
+                'status' => 'approved',
+                'approved_by' => (string) $approver->getAuthIdentifier(),
+            ]);
+
+            return $expense;
+        });
     }
 
     public function reject(Expense $expense, Owner $approver, string $reason): Expense

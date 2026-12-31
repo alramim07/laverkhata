@@ -24,7 +24,7 @@ use Throwable;
  *      key and the poll token are stored encrypted with Crypt in the
  *      platform_configs table; the public key is stored as base64.
  *   2. POST {admin}/api/pos/activation-request
- *        {domain, company_name, phone, public_key, poll_token_hash}
+ *        {domain, app_url, company_name, phone, public_key, poll_token_hash}
  *      where poll_token_hash is the sha256 hex of the poll token. The
  *      POS is then blocked with a "Waiting for activation" screen.
  *   3. While waiting, the SPA polls this POS every 30 seconds and this
@@ -171,10 +171,14 @@ final class LicenseService
         }
 
         $cached = $this->cached();
-        $stale = $cached === null || ! $this->isFresh($cached['checked_at']);
 
+        // The registered license lives in this POS database: while
+        // its expire date is in the future the local record decides
+        // and TMS is not called at all. TMS is contacted again only
+        // when there is no local record, or the license has expired
+        // / been blocked — that is when a renewal must be picked up.
         $status = $this->graceStatus($cached);
-        $status['checking'] = $stale ? $this->queueCheck($owner) : false;
+        $status['checking'] = $this->needsRemoteCheck($cached) ? $this->queueCheck($owner) : false;
 
         return $status;
     }
@@ -291,6 +295,10 @@ final class LicenseService
     public function onOwnerLogin(Owner $owner): void
     {
         try {
+            $state = $this->state();
+            if ($this->hasUsableSecret($state) && ! $this->needsRemoteCheck($this->cached())) {
+                return;
+            }
             $this->queueCheck($owner, force: true, action: 'login');
         } catch (Throwable $e) {
             Log::warning('License check on owner login failed.', ['error' => $e->getMessage()]);
@@ -395,6 +403,28 @@ final class LicenseService
         }
 
         return $this->normalizeDomain((string) (config('app.url') ?? ''));
+    }
+
+    /**
+     * The actual hosted URL of this POS (APP_URL), reported to the
+     * admin on activation and every license-check so the POS list
+     * shows where the shop really runs, e.g. http://127.0.0.1:8080
+     * locally or https://shop.example.com in production. Set APP_URL
+     * in .env to the real address; null when unset/invalid.
+     */
+    public function appUrl(): ?string
+    {
+        $appUrl = rtrim(trim((string) (config('app.url') ?? '')), '/');
+        if ($appUrl === '') {
+            return null;
+        }
+
+        $scheme = strtolower((string) parse_url($appUrl, PHP_URL_SCHEME));
+        $host = parse_url($appUrl, PHP_URL_HOST);
+
+        return in_array($scheme, ['http', 'https'], true) && is_string($host) && $host !== ''
+            ? $appUrl
+            : null;
     }
 
     // ------------------------------------------------------------------
@@ -509,6 +539,10 @@ final class LicenseService
 
         $result = $this->post('/api/pos/activation-request', [
             'domain' => $this->domain(),
+            // Actual hosted URL so the admin sees where this POS lives
+            // (e.g. http://127.0.0.1:8080 locally), not just the
+            // LAVERKHATA_DOMAIN license identity.
+            'app_url' => $this->appUrl(), 
             'company_name' => $this->companyName($owner),
             'phone' => $this->phone($owner),
             'public_key' => (string) $state[self::KEY_PUBLIC_KEY],
@@ -678,7 +712,12 @@ final class LicenseService
             return [...$this->graceStatus($cached), '_reachable' => false];
         }
 
-        $result = $this->post('/api/pos/license-check', ['domain' => $this->domain()], $this->signingKey($state));
+        // app_url rides inside the signed body, so the admin's hosted
+        // URL stays current if this POS moves host/port.
+        $result = $this->post('/api/pos/license-check', [
+            'domain' => $this->domain(),
+            'app_url' => $this->appUrl(),
+        ], $this->signingKey($state));
 
         if ($result['outcome'] === 'ok') {
             if (strtolower((string) ($result['data']['status'] ?? '')) === 'revoked') {
@@ -1062,8 +1101,9 @@ final class LicenseService
             return $this->present($data, $cached['checked_at']);
         }
 
-        if ($this->isFresh($cached['checked_at'])) {
-            // Recent successful check: normal cached status, no grace.
+        if (! $this->needsRemoteCheck($cached)) {
+            // Unexpired local license record: final until expire
+            // date, however old the last TMS contact is.
             return $this->present($data, $cached['checked_at']);
         }
 
@@ -1219,6 +1259,35 @@ final class LicenseService
         }
 
         return false;
+    }
+
+    /**
+     * TMS is contacted only when the local license record cannot
+     * decide: no record yet, no expire date, or expired/blocked
+     * (a renewal may be waiting in TMS). An unexpired local record
+     * is final until its expire date.
+     *
+     * @param  array{data: array<string, mixed>, checked_at: string}|null  $cached
+     */
+    /** Unexpired local license record exists; TMS need not be called. */
+    public function localLicenseValid(): bool
+    {
+        return $this->isEnabled()
+            && $this->hasUsableSecret($this->state())
+            && ! $this->needsRemoteCheck($this->cached());
+    }
+
+    private function needsRemoteCheck(?array $cached): bool
+    {
+        if ($cached === null) {
+            return true;
+        }
+        $expire = $cached['data']['expire_date'] ?? null;
+        if (! is_string($expire) || trim($expire) === '') {
+            return true;
+        }
+
+        return $this->isBlockedData($cached['data']);
     }
 
     private function isFresh(string $checkedAt): bool

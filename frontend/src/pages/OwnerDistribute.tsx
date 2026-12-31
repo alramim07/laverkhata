@@ -301,6 +301,7 @@ export default function OwnerDistribute() {
 
       {tab === 'pending' ? (
         <section className={`${glassClass} overflow-x-auto`}>
+          <Pagination position="top" page={safePendingPage} total={pending.length} onPageChange={setPendingPage} />
           <table className="min-w-full text-left text-sm">
             <thead className="border-b border-silver-muted/60 text-text-muted">
               <tr>
@@ -358,6 +359,7 @@ export default function OwnerDistribute() {
             placeholder="Search by Invoice No or Store…"
             className={`${inputClass} max-w-sm`}
           />
+          <Pagination position="top" page={safeHistoryPage} total={history.length} onPageChange={setHistoryPage} />
           <div className="overflow-x-auto">
             <table className="min-w-full text-left text-sm">
               <thead className="border-b border-silver-muted/60 text-text-muted">

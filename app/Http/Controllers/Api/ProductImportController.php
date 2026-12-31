@@ -49,6 +49,13 @@ final class ProductImportController extends Controller
         ]);
     }
 
+    /**
+     * CSV export. Legacy default: one 100-row page (`page` param).
+     * With all=1: every row matching the stock-list search/filter/
+     * sort params. store_id=all (owner only) exports across all of
+     * the owner's stores with a store_name column; a manager can only
+     * export their own store and never gets the purchase price.
+     */
     public function export(Request $request)
     {
         $this->authorize('viewAny', Product::class);
@@ -58,19 +65,30 @@ final class ProductImportController extends Controller
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
 
-        $store = $this->resolveOwnedStore($request, $validated['store_id']);
-        TenantContext::set($store);
-
         $user = $request->user();
         $includeCost = $user instanceof Owner && $user->can('viewCost', Product::class);
-
+        $all = $request->boolean('all');
         $page = (int) ($validated['page'] ?? 1);
-        $export = new ProductExport($store->id, $includeCost, $page);
+
+        if ($validated['store_id'] === 'all') {
+            if (! $user instanceof Owner) {
+                abort(403);
+            }
+            TenantContext::clear();
+            $storeIds = Store::query()->where('owner_id', $user->id)->pluck('id')->all();
+            $export = new ProductExport($storeIds, $user->id, $includeCost, $page, $all, $request, true);
+        } else {
+            $store = $this->resolveOwnedStore($request, $validated['store_id']);
+            TenantContext::set($store);
+            $export = new ProductExport([$store->id], $store->owner_id, $includeCost, $page, $all, $request);
+        }
+
         $csv = Excel::raw($export, \Maatwebsite\Excel\Excel::CSV);
+        $filename = $all ? 'products.csv' : 'products-page-'.$page.'.csv';
 
         return response()->streamDownload(static function () use ($csv): void {
             echo $csv;
-        }, 'products-page-'.$page.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     private function resolveOwnedStore(Request $request, string $storeId): Store

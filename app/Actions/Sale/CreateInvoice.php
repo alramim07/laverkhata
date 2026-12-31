@@ -20,9 +20,11 @@ use App\Models\StockBalance;
 use App\Models\Warranty;
 use App\Services\DiscountPolicy;
 use App\Services\InvoiceNumberGenerator;
+use App\Services\JournalService;
 use App\Services\PricingService;
 use App\Tenancy\TenantContext;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
 
 final class CreateInvoice
@@ -34,6 +36,7 @@ final class CreateInvoice
         private readonly PostMovement $postMovement,
         private readonly AuditLogger $audit,
         private readonly AlertOwner $alertOwner,
+        private readonly JournalService $journal,
     ) {
     }
 
@@ -229,19 +232,52 @@ final class CreateInvoice
                 );
             }
 
+            $hasPaymentAccountId = Schema::hasColumn('sales_payments', 'payment_account_id');
             foreach ($payments as $payment) {
                 if (Money::cmp((string) ($payment['amount'] ?? '0'), '0') <= 0) {
                     continue; // due sale: no zero-amount payment rows
                 }
-                SalesPayment::query()->create([
+                $attributes = [
                     'owner_id' => $owner->id,
                     'store_id' => $store->id,
                     'sale_invoice_id' => $invoice->id,
                     'method' => (string) ($payment['method'] ?? 'cash'),
                     'amount' => Money::round((string) ($payment['amount'] ?? '0'), 2),
                     'created_at' => now(),
-                ]);
+                ];
+                if ($hasPaymentAccountId) {
+                    $attributes['payment_account_id'] = $payment['payment_account_id'] ?? null;
+                }
+                SalesPayment::query()->create($attributes);
             }
+
+            // Double-entry journal, same transaction: split payments +
+            // due (AR) + discount vs gross sales + VAT, COGS vs store
+            // inventory. COGS comes from the same unit costs the stock
+            // ledger was posted with above. No-op until the journal
+            // migration has run; a journal failure rolls the invoice
+            // back with it.
+            $cogs = '0.00';
+            foreach ($prepared as $line) {
+                $cogs = Money::add(
+                    $cogs,
+                    Money::round(Money::mul((string) $line['unit_cost'], (string) $line['quantity'], 4), 2),
+                    2,
+                );
+            }
+            $this->journal->postSaleInvoice(
+                $invoice,
+                $store,
+                $grossSum,
+                Money::round(Money::sub($grossSum, $net, 2), 2),
+                $cogs,
+                $mode === VatMode::Inclusive,
+                $payments,
+                [
+                    'created_by' => $options['actor_id'] ?? null,
+                    'created_by_type' => $role === 'manager' ? 'manager' : 'owner',
+                ],
+            );
 
             $this->audit->record('sale.invoice_created', 'sale_invoice', $invoice->id, null, [
                 'invoice_number' => $invoiceNumber,

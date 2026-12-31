@@ -103,6 +103,7 @@ export default function StoreCategories() {
       </form>
 
       <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)]">
+        <Pagination position="top" page={safePage} total={items.length} onPageChange={setPage} />
         <table className="min-w-full text-left text-sm">
           <thead className="border-b border-silver-muted/60 text-text-muted">
             <tr>

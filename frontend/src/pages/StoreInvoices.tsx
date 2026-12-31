@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { api, resolveStoreId, type OwnerSummary } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
@@ -131,6 +131,8 @@ export default function StoreInvoices() {
       stock_quantity?: string | number | null
     }>
   >([])
+  const [imeiProduct, setImeiProduct] = useState<(typeof storeProducts)[number] | null>(null)
+  const [productsLoading, setProductsLoading] = useState(false)
   const [paymentDropdownOpen, setPaymentDropdownOpen] = useState(false)
   const [productSearch, setProductSearch] = useState('')
   const [productDropdownOpen, setProductDropdownOpen] = useState(false)
@@ -206,13 +208,83 @@ export default function StoreInvoices() {
         | Array<{ id: string; name: string; type?: string }>
       >(`/api/v1/payment-accounts?store_id=${targetId}`).catch(() => [])
       setPaymentOptions(Array.isArray(payRes) ? payRes : (payRes.data ?? []))
-      const prodRes = await api<{ data?: typeof storeProducts } | typeof storeProducts>(
-        `/api/v1/products?store_id=${encodeURIComponent(targetId)}`,
-      ).catch(() => [])
-      setStoreProducts(Array.isArray(prodRes) ? prodRes : (prodRes.data ?? []))
+      // Products are NOT loaded up front any more: the create-invoice
+      // search/scan below queries the paginated endpoint with a limit.
       await loadInvoices(targetId)
     })()
   }, [storeSlug, loadInvoices])
+
+  // Product name search: debounced server search, 10 suggestions max.
+  const productSearchSeq = useRef(0)
+  useEffect(() => {
+    const term = productSearch.trim()
+    if (!storeId || !term) {
+      setStoreProducts([])
+      setProductsLoading(false)
+      return
+    }
+    const seq = ++productSearchSeq.current
+    setProductsLoading(true)
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const params = new URLSearchParams({
+            store_id: storeId,
+            search: term,
+            page: '1',
+            per_page: '10',
+          })
+          const res = await api<{ data?: typeof storeProducts }>(
+            `/api/v1/products?${params.toString()}`,
+          )
+          if (productSearchSeq.current !== seq) return
+          setStoreProducts(res.data ?? [])
+        } catch {
+          if (productSearchSeq.current === seq) setStoreProducts([])
+        } finally {
+          if (productSearchSeq.current === seq) setProductsLoading(false)
+        }
+      })()
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [storeId, productSearch])
+
+  // IMEI/Serial/SKU scan lookup: server search, then exact match only,
+  // so a partial scan never prices or previews the wrong product.
+  const imeiSearchSeq = useRef(0)
+  useEffect(() => {
+    const code = imeiSearch.trim()
+    if (!storeId || !code) {
+      setImeiProduct(null)
+      return
+    }
+    const seq = ++imeiSearchSeq.current
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const params = new URLSearchParams({
+            store_id: storeId,
+            search: code,
+            page: '1',
+            // Wider bounded page so substring hits cannot crowd out
+            // the exact IMEI/Serial/SKU match found below.
+            per_page: '100',
+          })
+          const res = await api<{ data?: typeof storeProducts }>(
+            `/api/v1/products?${params.toString()}`,
+          )
+          if (imeiSearchSeq.current !== seq) return
+          const exact = (res.data ?? []).find(
+            (product) => product.imei === code || product.serial === code || product.sku === code,
+          )
+          setImeiProduct(exact ?? null)
+        } catch {
+          if (imeiSearchSeq.current === seq) setImeiProduct(null)
+        }
+      })()
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [storeId, imeiSearch])
 
   async function openPreview(invoice: InvoiceRow) {
     try {
@@ -228,13 +300,28 @@ export default function StoreInvoices() {
     }
   }
 
+  // A Cash row may come back from payment-accounts; it is the built-in
+  // Cash method (with its id), never a second duplicate option.
+  const cashPaymentOption = paymentOptions.find(
+    (opt) =>
+      (opt.type ?? '').trim().toLowerCase() === 'cash' ||
+      opt.name.trim().toLowerCase() === 'cash',
+  )
   const paymentMethods = [
-    { key: 'cash', label: 'Cash', methodName: 'cash' },
-    ...paymentOptions.map((opt) => ({
-      key: opt.id,
-      label: opt.type ? `${opt.name} (${opt.type})` : opt.name,
-      methodName: opt.name,
-    })),
+    {
+      key: 'cash',
+      label: 'Cash',
+      methodName: 'cash',
+      paymentAccountId: cashPaymentOption?.id ?? null,
+    },
+    ...paymentOptions
+      .filter((opt) => opt.id !== cashPaymentOption?.id)
+      .map((opt) => ({
+        key: opt.id,
+        label: opt.type ? `${opt.name} (${opt.type})` : opt.name,
+        methodName: opt.name,
+        paymentAccountId: opt.id as string | null,
+      })),
   ]
 
   function togglePaymentMethod(key: string) {
@@ -255,28 +342,28 @@ export default function StoreInvoices() {
   )
 
   const qtyValue = Math.max(Number(productQty) || 1, 1)
+  const imeiCode = imeiSearch.trim()
+  const matchedProduct = !imeiCode
+    ? undefined
+    : selectedProduct &&
+        (selectedProduct.imei === imeiCode ||
+          selectedProduct.serial === imeiCode ||
+          selectedProduct.sku === imeiCode)
+      ? selectedProduct
+      : imeiProduct &&
+          (imeiProduct.imei === imeiCode ||
+            imeiProduct.serial === imeiCode ||
+            imeiProduct.sku === imeiCode)
+        ? imeiProduct
+        : undefined
   const grossAmount = (() => {
     if (selectedProduct && !selectedProduct.imei && !selectedProduct.serial) {
       return (Number(selectedProduct.selling_price ?? selectedProduct.sale_price ?? 0) || 0) * qtyValue
     }
-    const product = imeiSearch.trim()
-      ? storeProducts.find(
-          (p) => p.imei === imeiSearch.trim() || p.serial === imeiSearch.trim() || p.sku === imeiSearch.trim(),
-        )
-      : undefined
-    return Number(product?.selling_price ?? product?.sale_price ?? 0) || 0
+    return Number(matchedProduct?.selling_price ?? matchedProduct?.sale_price ?? 0) || 0
   })()
 
-  const productSuggestions = productSearch.trim()
-    ? storeProducts
-        .filter((p) => {
-          const q = productSearch.trim().toLowerCase()
-          return [p.name, p.brand_name, p.imei, p.serial, p.sku]
-            .filter(Boolean)
-            .some((v) => String(v).toLowerCase().includes(q))
-        })
-        .slice(0, 10)
-    : []
+  const productSuggestions = productSearch.trim() ? storeProducts.slice(0, 10) : []
 
   function selectProduct(product: (typeof storeProducts)[number]) {
     setSelectedProduct(product)
@@ -330,7 +417,7 @@ export default function StoreInvoices() {
               .map((method) => {
                 const amount = Math.min(Number(selectedPayments[method.key]) || 0, Math.max(remaining, 0))
                 remaining -= amount
-                return { method: method.methodName, amount }
+                return { method: method.methodName, amount, payment_account_id: method.paymentAccountId }
               })
           })(), 
           remarks,
@@ -351,6 +438,8 @@ export default function StoreInvoices() {
       setImeiSearch('')
       setProductSearch('')
       setSelectedProduct(null)
+      setStoreProducts([])
+      setImeiProduct(null)
       setProductQty('1')
       setSelectedPayments({ cash: '' })
       setDiscountPercent('')
@@ -412,12 +501,6 @@ export default function StoreInvoices() {
     (safeInvoicePage - 1) * PAGE_SIZE,
     safeInvoicePage * PAGE_SIZE,
   )
-
-  const matchedProduct = imeiSearch.trim()
-    ? storeProducts.find(
-        (p) => p.imei === imeiSearch.trim() || p.serial === imeiSearch.trim() || p.sku === imeiSearch.trim(),
-      )
-    : undefined
 
   const storeDisplayName = (storeSlug || 'Store')
     .split('-')
@@ -546,6 +629,11 @@ export default function StoreInvoices() {
               placeholder="Search product by name, brand, IMEI, Serial or SKU"
               className="w-full rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
             />
+            {productDropdownOpen && productSearch.trim() && (productsLoading || productSuggestions.length === 0) ? (
+              <div className="absolute left-0 right-0 top-full z-20 mt-1 rounded-2xl border border-white/80 bg-white px-4 py-3 text-sm text-text-muted shadow-2xl">
+                {productsLoading ? 'Searching products…' : 'No products match your search.'}
+              </div>
+            ) : null}
             {productDropdownOpen && productSuggestions.length > 0 ? (
               <>
                 <div className="fixed inset-0 z-10" onClick={() => setProductDropdownOpen(false)} />
@@ -663,13 +751,13 @@ export default function StoreInvoices() {
                 onClick={() => setPaymentDropdownOpen((open) => !open)}
                 className="flex w-full items-center justify-between rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm font-bold text-ink-dark hover:bg-white"
               >
-                <span>
+                <span className="min-w-0 truncate">
                   {paymentMethods
                     .filter((method) => method.key in selectedPayments)
                     .map((method) => method.label)
                     .join(', ') || 'Select Payment Method'}
                 </span>
-                <svg className={`h-5 w-5 transition-transform ${paymentDropdownOpen ? 'rotate-180' : ''}`} viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                <svg className={`h-5 w-5 shrink-0 transition-transform ${paymentDropdownOpen ? 'rotate-180' : ''}`} viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                   <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
                 </svg>
               </button>
@@ -704,8 +792,11 @@ export default function StoreInvoices() {
               {paymentMethods
                 .filter((method) => method.key in selectedPayments)
                 .map((method) => (
-                  <label key={method.key} className="block">
-                    <span className="mb-1 block text-xs font-bold text-text-muted">
+                  <label key={method.key} className="block min-w-0">
+                    <span
+                      className="mb-1 block truncate text-xs font-bold text-text-muted"
+                      title={`Payment Amount for ${method.label}`}
+                    >
                       Payment Amount for {method.label}
                     </span>
                     <input
@@ -715,8 +806,8 @@ export default function StoreInvoices() {
                       onChange={(e) =>
                         setSelectedPayments((prev) => ({ ...prev, [method.key]: e.target.value }))
                       }
-                      placeholder={`Payment Amount for ${method.label}`}
-                      className="w-full rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
+                      placeholder="Payment Amount"
+                      className="w-full min-w-0 rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
                     />
                   </label>
                 ))}
@@ -825,6 +916,7 @@ export default function StoreInvoices() {
               </button>
             ) : null}
           </div>
+          <Pagination position="top" page={safeInvoicePage} total={filteredInvoices.length} onPageChange={setInvoicePage} />
           <table className="min-w-full text-left text-sm">
             <thead className="border-b border-silver-muted/60 text-text-muted">
               <tr>

@@ -54,8 +54,9 @@
         ],
         "dev": [
             "Composer\\Config::disableProcessTimeout",
-            "npx concurrently -c \"#93c5fd,#c4b5fd,#fb7185,#fdba74\" \"php artisan serve\" \"php artisan queue:listen --tries=1\" \"php artisan pail --timeout=0\" \"npm run dev\" --names=server,queue,logs,vite"
-        ]
+            "npx -y concurrently -c \"#93c5fd,#c4b5fd,#fb7185,#fdba74\" \"php artisan serve\" \"php artisan queue:listen --tries=1\" \"composer run logs\" \"npm --prefix frontend run dev\" --names=server,queue,logs,vite"
+        ],
+        "logs": "powershell -NoProfile -Command \"if (Test-Path storage/logs/laravel.log) { Get-Content storage/logs/laravel.log -Wait -Tail 50 } else { Write-Host 'No storage/logs/laravel.log yet - logs will appear here once Laravel writes one.' }\""
     },
     "extra": {
         "branch-alias": {

@@ -1,9 +1,62 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { api, resolveStoreId, type OwnerSummary } from '../api/client'
-import Pagination, { PAGE_SIZE } from '../components/Pagination'
+import Pagination from '../components/Pagination'
+import { GlassyDatePicker, GlassyMonthPicker, GlassySelect } from '../components/GlassyDatePicker'
+
+// Sell Report list shows 30 rows per page (other lists keep the standard 25).
+const SELL_REPORT_PAGE_SIZE = 30
 
 type Period = 'daily' | 'monthly' | 'yearly'
+type DailyMode = 'date' | 'month' | 'year'
+
+interface CalendarFilters {
+  dailyMode: DailyMode
+  dailyDate: string
+  dailyMonth: string
+  dailyYear: number
+  monthlyYear: number
+  monthlyMonth: string
+  yearlyYear: string
+  yearlyMonth: string
+}
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+]
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+function todayValue(): string {
+  const now = new Date()
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`
+}
+
+function currentMonthValue(): string {
+  const now = new Date()
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}`
+}
+
+function defaultFilters(): CalendarFilters {
+  const year = new Date().getFullYear()
+  return {
+    dailyMode: 'month',
+    dailyDate: todayValue(),
+    dailyMonth: currentMonthValue(),
+    dailyYear: year,
+    monthlyYear: year,
+    monthlyMonth: '',
+    yearlyYear: '',
+    yearlyMonth: '',
+  }
+}
+
+function monthLabel(month: string): string {
+  return MONTH_NAMES[Number(month) - 1] ?? ''
+}
 
 interface SellReportRow {
   label: string
@@ -36,6 +89,13 @@ interface SellReportData {
   payment_breakdown?: PaymentBreakdownRow[]
   payment_breakdown_total?: string | number
   payment_breakdown_invoices?: number
+  available_years?: number[]
+  filter?: {
+    daily_mode?: string | null
+    date?: string | null
+    year?: number | null
+    month?: number | null
+  }
 }
 
 const PERIODS: { key: Period; label: string }[] = [
@@ -67,13 +127,17 @@ export default function SellReport() {
   const [stores, setStores] = useState<OwnerSummary['store_list']>([])
   const [storeId, setStoreId] = useState('all')
   const [period, setPeriod] = useState<Period>('daily')
+  const [filters, setFilters] = useState<CalendarFilters>(defaultFilters)
   const [report, setReport] = useState<SellReportData | null>(null)
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState<string | null>(null)
 
+  const requestSeq = useRef(0)
+
   const load = useCallback(
-    async (targetPeriod: Period, targetStoreId: string) => {
+    async (targetPeriod: Period, targetStoreId: string, targetFilters: CalendarFilters) => {
+      const seq = ++requestSeq.current
       try {
         setLoading(true)
         setMessage(null)
@@ -81,26 +145,71 @@ export default function SellReport() {
         if (targetStoreId && targetStoreId !== 'all') {
           params.set('store_id', targetStoreId)
         }
+        // Calendar filter for the active tab. Summary cards, payment
+        // breakdown and exports are built from this same response, so
+        // they always follow the filter exactly.
+        if (targetPeriod === 'daily') {
+          params.set('daily_mode', targetFilters.dailyMode)
+          if (targetFilters.dailyMode === 'date') {
+            params.set('date', targetFilters.dailyDate || todayValue())
+          } else if (targetFilters.dailyMode === 'month') {
+            const [year, month] = (targetFilters.dailyMonth || currentMonthValue()).split('-')
+            params.set('year', year)
+            params.set('month', String(Number(month)))
+          } else {
+            params.set('year', String(targetFilters.dailyYear))
+          }
+        } else if (targetPeriod === 'monthly') {
+          params.set('year', String(targetFilters.monthlyYear))
+          if (targetFilters.monthlyMonth) {
+            params.set('month', targetFilters.monthlyMonth)
+          }
+        } else {
+          if (targetFilters.yearlyYear) {
+            params.set('year', targetFilters.yearlyYear)
+          }
+          if (targetFilters.yearlyMonth) {
+            params.set('month', targetFilters.yearlyMonth)
+          }
+        }
         const data = await api<{ data?: SellReportData } | SellReportData>(
           `/api/v1/sell-report?${params.toString()}`,
         )
+        if (seq !== requestSeq.current) return
         setReport('data' in data && data.data ? data.data : (data as SellReportData))
       } catch (err) {
+        if (seq !== requestSeq.current) return
         setReport(null)
         setMessage(err instanceof Error ? err.message : 'Could not load sell report.')
       } finally {
-        setLoading(false)
+        if (seq === requestSeq.current) {
+          setLoading(false)
+        }
       }
     },
     [],
   )
+
+  function updateFilters(patch: Partial<CalendarFilters>) {
+    const next = { ...filters, ...patch }
+    setFilters(next)
+    setPage(1)
+    void load(period, storeId, next)
+  }
+
+  function resetFilters() {
+    const next = defaultFilters()
+    setFilters(next)
+    setPage(1)
+    void load(period, storeId, next)
+  }
 
   useEffect(() => {
     void (async () => {
       if (storeSlug) {
         const targetId = await resolveStoreId(storeSlug).catch(() => '')
         setStoreId(targetId || 'all')
-        await load('daily', targetId || 'all')
+        await load('daily', targetId || 'all', defaultFilters())
         return
       }
       try {
@@ -109,20 +218,68 @@ export default function SellReport() {
       } catch {
         // store filter is optional
       }
-      await load('daily', 'all')
+      await load('daily', 'all', defaultFilters())
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storeSlug])
 
   const rows = report?.rows ?? []
-  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
+  const totalPages = Math.max(1, Math.ceil(rows.length / SELL_REPORT_PAGE_SIZE))
   const currentPage = Math.min(Math.max(1, page), totalPages)
-  const pagedRows = rows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+  const pagedRows = rows.slice(
+    (currentPage - 1) * SELL_REPORT_PAGE_SIZE,
+    currentPage * SELL_REPORT_PAGE_SIZE,
+  )
   const showStoreColumn = isOwnerView && storeId === 'all'
   const selectedStoreName =
     report?.store_name ||
     (storeId === 'all' ? 'All Stores' : stores.find((s) => s.id === storeId)?.name || 'Store')
   const periodLabel = PERIODS.find((p) => p.key === period)?.label ?? period
+
+  const yearOptions = Array.from(
+    new Set([
+      new Date().getFullYear(),
+      ...(report?.available_years ?? []),
+      filters.dailyYear,
+      filters.monthlyYear,
+      ...(filters.yearlyYear ? [Number(filters.yearlyYear)] : []),
+    ]),
+  )
+    .filter((year) => Number.isFinite(year) && year > 0)
+    .sort((a, b) => b - a)
+
+  const filterLabel = (() => {
+    if (period === 'daily') {
+      if (filters.dailyMode === 'date') {
+        const [year, month, day] = filters.dailyDate.split('-')
+        return `${Number(day)} ${monthLabel(month)} ${year}`
+      }
+      if (filters.dailyMode === 'month') {
+        const [year, month] = filters.dailyMonth.split('-')
+        return `${monthLabel(month)} ${year} (daily)`
+      }
+      return `${filters.dailyYear} (daily)`
+    }
+    if (period === 'monthly') {
+      return filters.monthlyMonth
+        ? `${monthLabel(filters.monthlyMonth)} ${filters.monthlyYear}`
+        : `${filters.monthlyYear} (all months)`
+    }
+    if (filters.yearlyYear && filters.yearlyMonth) {
+      return `${monthLabel(filters.yearlyMonth)} ${filters.yearlyYear}`
+    }
+    if (filters.yearlyMonth) {
+      return `${monthLabel(filters.yearlyMonth)} sales grouped by year (all years)`
+    }
+    return filters.yearlyYear ? filters.yearlyYear : 'All years'
+  })()
+
+  const filterHelper =
+    period === 'daily'
+      ? 'Filter by a single date, a whole month, or a whole year. Summary, payment breakdown and exports use this filter.'
+      : period === 'monthly'
+        ? 'Choose a year, and optionally one month. Summary, payment breakdown and exports use this filter.'
+        : 'Choose a year and/or a month. With a month selected, each row shows that month\u2019s sales for one year. Summary, payment breakdown and exports use this filter.'
 
   const totals = rows.reduce(
     (acc, row) => ({
@@ -158,7 +315,13 @@ export default function SellReport() {
     const header = showStoreColumn
       ? ['Period', 'Store', 'Invoices', 'Total Sales', 'Paid', 'Due']
       : ['Period', 'Invoices', 'Total Sales', 'Paid', 'Due']
-    const lines = [header.map(csvCell).join(',')]
+    const lines = [
+      ['Sell Report'].map(csvCell).join(','),
+      ['Store', selectedStoreName].map(csvCell).join(','),
+      ['Filter', `${periodLabel} - ${filterLabel}`].map(csvCell).join(','),
+      '',
+      header.map(csvCell).join(','),
+    ]
     for (const row of rows) {
       const cells = showStoreColumn
         ? [row.label, row.store_name || '', row.invoices ?? 0, money(row.total_sales), money(row.total_paid), money(row.total_due)]
@@ -198,7 +361,7 @@ export default function SellReport() {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `sell-report-${period}-${selectedStoreName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`
+    link.download = `sell-report-${period}-${filterLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${selectedStoreName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`
     document.body.appendChild(link)
     link.click()
     link.remove()
@@ -231,7 +394,7 @@ h2{margin:24px 0 0;font-size:16px}
 </style></head><body>
 <h1>Sell Report</h1>
 <p>Store: ${escapeHtml(selectedStoreName)}</p>
-<p>Period: ${escapeHtml(periodLabel)}</p>
+<p>Filter: ${escapeHtml(periodLabel)} - ${escapeHtml(filterLabel)}</p>
 <p>Date: ${escapeHtml(new Date().toLocaleString())}</p>
 <p class="summary">Total Invoices: ${totals.invoices} &nbsp;|&nbsp; Total Sales: ${totals.sales.toFixed(2)} &nbsp;|&nbsp; Total Paid: ${totals.paid.toFixed(2)} &nbsp;|&nbsp; Total Due: ${totals.due.toFixed(2)}</p>
 <table><thead><tr><th>Period</th>${storeHeader}<th class="num">Invoices</th><th class="num">Total Sales</th><th class="num">Paid</th><th class="num">Due</th></tr></thead>
@@ -270,22 +433,19 @@ h2{margin:24px 0 0;font-size:16px}
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {isOwnerView && stores.length > 0 ? (
-            <select
+            <GlassySelect
               value={storeId}
-              onChange={(e) => {
-                setStoreId(e.target.value)
+              onChange={(value) => {
+                setStoreId(value)
                 setPage(1)
-                void load(period, e.target.value)
+                void load(period, value, filters)
               }}
-              className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm font-medium text-ink-dark outline-none focus:border-brand-primary"
-            >
-              <option value="all">All Stores</option>
-              {stores.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: 'all', label: 'All Stores' },
+                ...stores.map((s) => ({ value: s.id, label: s.name })),
+              ]}
+              className="min-w-[180px]"
+            />
           ) : null}
           <button
             type="button"
@@ -314,7 +474,7 @@ h2{margin:24px 0 0;font-size:16px}
             onClick={() => {
               setPeriod(p.key)
               setPage(1)
-              void load(p.key, storeId)
+              void load(p.key, storeId, filters)
             }}
             className={`rounded-xl px-5 py-2.5 text-sm font-bold transition-all ${
               period === p.key
@@ -350,7 +510,7 @@ h2{margin:24px 0 0;font-size:16px}
           <div>
             <h2 className="text-lg font-semibold text-ink-dark">Payment Method Breakdown</h2>
             <p className="mt-1 text-sm text-text-muted">
-              How customers paid — {periodLabel.toLowerCase()} sales, {selectedStoreName}.
+              How customers paid — {filterLabel}, {selectedStoreName}.
             </p>
           </div>
           <p className="text-sm text-text-muted">
@@ -411,18 +571,149 @@ h2{margin:24px 0 0;font-size:16px}
       </section>
 
       <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4">
-        <h2 className="text-lg font-semibold text-ink-dark">
-          {periodLabel} Sales — {selectedStoreName}
-        </h2>
+        <div>
+          <h2 className="text-lg font-semibold text-ink-dark">
+            {periodLabel} Sales — {selectedStoreName}
+          </h2>
+          <p className="mt-1 text-sm text-text-muted">{filterLabel}</p>
+        </div>
+
+        <div className="rounded-2xl border border-white/80 bg-white/50 p-4">
+          <div className="flex flex-wrap items-end gap-3">
+            {period === 'daily' ? (
+              <>
+                <div>
+                  <p className="mb-1.5 text-xs font-bold uppercase tracking-wider text-text-muted">Filter by</p>
+                  <div className="flex gap-2">
+                    {(
+                      [
+                        { key: 'date', label: 'Date' },
+                        { key: 'month', label: 'Month' },
+                        { key: 'year', label: 'Year' },
+                      ] as { key: DailyMode; label: string }[]
+                    ).map((mode) => (
+                      <button
+                        key={mode.key}
+                        type="button"
+                        onClick={() => updateFilters({ dailyMode: mode.key })}
+                        className={`rounded-xl px-4 py-2.5 text-sm font-bold transition-all ${
+                          filters.dailyMode === mode.key
+                            ? 'bg-gradient-to-r from-[#1689D8] to-[#52B6F2] text-white shadow-brand'
+                            : 'border border-white/80 bg-white/70 text-ink-dark/80 hover:bg-white hover:text-brand-deep'
+                        }`}
+                      >
+                        {mode.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {filters.dailyMode === 'date' ? (
+                  <div className="block">
+                    <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-text-muted">Date</span>
+                    <GlassyDatePicker
+                      value={filters.dailyDate}
+                      onChange={(value) => {
+                        if (value) updateFilters({ dailyDate: value })
+                      }}
+                      className="min-w-[190px]"
+                    />
+                  </div>
+                ) : filters.dailyMode === 'month' ? (
+                  <div className="block">
+                    <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-text-muted">Month</span>
+                    <GlassyMonthPicker
+                      value={filters.dailyMonth}
+                      onChange={(value) => {
+                        if (value) updateFilters({ dailyMonth: value })
+                      }}
+                      className="min-w-[190px]"
+                    />
+                  </div>
+                ) : (
+                  <div className="block">
+                    <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-text-muted">Year</span>
+                    <GlassySelect
+                      value={String(filters.dailyYear)}
+                      onChange={(value) => updateFilters({ dailyYear: Number(value) })}
+                      options={yearOptions.map((year) => ({ value: String(year), label: String(year) }))}
+                      className="min-w-[140px]"
+                    />
+                  </div>
+                )}
+              </>
+            ) : period === 'monthly' ? (
+              <>
+                <div className="block">
+                  <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-text-muted">Year</span>
+                  <GlassySelect
+                    value={String(filters.monthlyYear)}
+                    onChange={(value) => updateFilters({ monthlyYear: Number(value) })}
+                    options={yearOptions.map((year) => ({ value: String(year), label: String(year) }))}
+                    className="min-w-[140px]"
+                  />
+                </div>
+                <div className="block">
+                  <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-text-muted">Month</span>
+                  <GlassySelect
+                    value={filters.monthlyMonth}
+                    onChange={(value) => updateFilters({ monthlyMonth: value })}
+                    options={[
+                      { value: '', label: 'All Months' },
+                      ...MONTH_NAMES.map((name, index) => ({ value: String(index + 1), label: name })),
+                    ]}
+                    className="min-w-[170px]"
+                  />
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="block">
+                  <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-text-muted">Year</span>
+                  <GlassySelect
+                    value={filters.yearlyYear}
+                    onChange={(value) => updateFilters({ yearlyYear: value })}
+                    options={[
+                      { value: '', label: 'All Years' },
+                      ...yearOptions.map((year) => ({ value: String(year), label: String(year) })),
+                    ]}
+                    className="min-w-[150px]"
+                  />
+                </div>
+                <div className="block">
+                  <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-text-muted">Month</span>
+                  <GlassySelect
+                    value={filters.yearlyMonth}
+                    onChange={(value) => updateFilters({ yearlyMonth: value })}
+                    options={[
+                      { value: '', label: 'All Months' },
+                      ...MONTH_NAMES.map((name, index) => ({ value: String(index + 1), label: name })),
+                    ]}
+                    className="min-w-[170px]"
+                  />
+                </div>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm font-bold text-brand-deep shadow-sm transition hover:bg-white"
+            >
+              Reset
+            </button>
+          </div>
+          <p className="mt-3 text-xs text-text-muted">{filterHelper}</p>
+        </div>
         {loading ? (
           <p className="py-8 text-center text-sm text-text-muted">Loading sell report…</p>
         ) : rows.length === 0 ? (
           <div className="rounded-2xl border-2 border-dashed border-silver-muted bg-white/40 px-6 py-10 text-center">
             <p className="text-base font-medium text-ink-dark">No sales in this period</p>
-            <p className="mt-1 text-sm text-text-muted">Try another period or store.</p>
+            <p className="mt-1 text-sm text-text-muted">Try another date filter or store.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div>
+            <Pagination position="top" page={currentPage} total={rows.length} pageSize={SELL_REPORT_PAGE_SIZE} onPageChange={setPage} />
+            <div className="overflow-x-auto">
             <table className="min-w-full text-left text-sm">
               <thead className="border-b border-silver-muted/60 text-text-muted">
                 <tr>
@@ -457,7 +748,8 @@ h2{margin:24px 0 0;font-size:16px}
                 </tr>
               </tfoot>
             </table>
-            <Pagination page={currentPage} total={rows.length} onPageChange={setPage} />
+            </div>
+            <Pagination page={currentPage} total={rows.length} pageSize={SELL_REPORT_PAGE_SIZE} onPageChange={setPage} />
           </div>
         )}
       </section>

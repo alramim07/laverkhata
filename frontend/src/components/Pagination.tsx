@@ -4,11 +4,13 @@ type PaginationProps = {
   page: number
   total: number
   pageSize?: number
+  /** 'top' renders above the table (margin below); default 'bottom'. */
+  position?: 'top' | 'bottom'
   onPageChange: (page: number) => void
 }
 
 /** Standard list pagination: 25 rows per page, Previous/Next + compact page numbers. */
-export default function Pagination({ page, total, pageSize = PAGE_SIZE, onPageChange }: PaginationProps) {
+export default function Pagination({ page, total, pageSize = PAGE_SIZE, position = 'bottom', onPageChange }: PaginationProps) {
   if (total <= 0) return null
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const safePage = Math.min(Math.max(1, page), totalPages)
@@ -16,7 +18,7 @@ export default function Pagination({ page, total, pageSize = PAGE_SIZE, onPageCh
     (n) => n === 1 || n === totalPages || Math.abs(n - safePage) <= 2,
   )
   return (
-    <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+    <div className={`${position === 'top' ? 'mb-4' : 'mt-4'} flex flex-wrap items-center justify-between gap-3`}>
       <p className="text-xs text-text-muted">
         Showing {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, total)} of {total}
       </p>

@@ -6,6 +6,7 @@ namespace App\Actions;
 
 use App\Contracts\AuditLogger;
 use App\Models\Owner;
+use App\Services\JournalService;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -17,7 +18,10 @@ final class ProvisionOwnerAccount
         'help', 'localhost', 'mail', 'platform', 'root', 'static', 'support', 'www',
     ];
 
-    public function __construct(private readonly AuditLogger $auditLogger)
+    public function __construct(
+        private readonly AuditLogger $auditLogger,
+        private readonly JournalService $journal,
+    )
     {
     }
 
@@ -48,6 +52,11 @@ final class ProvisionOwnerAccount
             'store_limit' => $storeLimit,
             'must_change_password' => true,
         ]);
+
+        // Default chart of accounts for the new owner (no-op until
+        // the journal migration has run; also ensured lazily on first
+        // accounting access).
+        $this->journal->ensureChart($owner);
 
         $this->auditLogger->record(
             'owner.provisioned',

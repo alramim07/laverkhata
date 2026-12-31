@@ -210,7 +210,8 @@ final class BackupApplication extends Command
         $tables = [
             'products' => 'store_id',
             'categories' => 'store_id',
-            'brands' => 'store_id',
+            // Brands are owner-wide: export the store owner's brands.
+            'brands' => 'owner_id',
             'product_variants' => 'store_id',
             'product_barcodes' => 'store_id',
             'device_brands' => 'store_id',
@@ -249,7 +250,7 @@ final class BackupApplication extends Command
                 '--password=' . $password,
                 '--no-create-info',
                 '--skip-triggers',
-                '--where=' . $column . ' = \'' . $store->id . '\'',
+                '--where=' . $column . ' = \'' . ($column === 'owner_id' ? $store->owner_id : $store->id) . '\'',
                 $database,
                 $table,
             ]);

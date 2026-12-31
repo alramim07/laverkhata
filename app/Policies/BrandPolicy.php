@@ -11,6 +11,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 
 final class BrandPolicy
 {
+    /** Brands are shared owner-wide: owner and managers both see the list. */
     public function viewAny(Authenticatable $user): bool
     {
         return $user instanceof Owner || $user instanceof Manager;
@@ -24,18 +25,13 @@ final class BrandPolicy
 
     public function view(Authenticatable $user, Brand $brand): bool
     {
-        if ($user instanceof Owner) {
-            return $user->id === $brand->owner_id;
-        }
-
-        return $user instanceof Manager
-            && $user->owner_id === $brand->owner_id
-            && (string) $user->store_id === (string) $brand->store_id;
+        return $this->ownerIdFor($user) !== null
+            && $this->ownerIdFor($user) === (string) $brand->owner_id;
     }
 
     /**
-     * Owner may rename any of their brands; a manager may rename only
-     * brands belonging to their own store.
+     * Owner may rename any of their brands; a manager may rename any
+     * brand of their owner (brands are owner-wide, not per store).
      */
     public function update(Authenticatable $user, Brand $brand): bool
     {
@@ -45,6 +41,23 @@ final class BrandPolicy
     /** Only the owner (super admin) may remove a brand. */
     public function delete(Authenticatable $user, Brand $brand): bool
     {
-        return $user instanceof Owner && $user->id === $brand->owner_id;
+        return $user instanceof Owner && (string) $user->id === (string) $brand->owner_id;
+    }
+
+    private function ownerIdFor(Authenticatable $user): ?string
+    {
+        if ($user instanceof Owner) {
+            return (string) $user->id;
+        }
+
+        if ($user instanceof Manager) {
+            // Manager rows may have a null owner_id (older records): fall
+            // back to the owner of the manager's store, like suppliers.
+            $ownerId = $user->owner_id ?? $user->store?->owner_id;
+
+            return $ownerId !== null ? (string) $ownerId : null;
+        }
+
+        return null;
     }
 }

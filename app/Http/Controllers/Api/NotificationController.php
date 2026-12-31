@@ -152,6 +152,67 @@ final class NotificationController extends Controller
         return response()->json(['data' => ['id' => $model->id, 'read_at' => $model->read_at?->toIso8601String()]]);
     }
 
+    /**
+     * Mark every unread notification visible to the caller as read.
+     * Same scoping as index(): the owner covers owner-audience rows
+     * across all their stores (optional store_id narrows to one of
+     * their own stores); a manager is forced to manager-audience rows
+     * of their own store. Audience is filtered in PHP like index(),
+     * so legacy rows without meta audience cannot leak across.
+     */
+    public function markAllAsRead(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if ($user === null) {
+            abort(403);
+        }
+
+        $storeParam = trim((string) $request->query('store_id', $request->input('store_id', '')));
+
+        if ($user instanceof Owner) {
+            $query = Notification::query()
+                ->withoutGlobalScope(TenantScope::class)
+                ->where('owner_id', $user->id)
+                ->whereNull('read_at');
+
+            if ($storeParam !== '') {
+                $store = $this->resolveOwnerStore($user, $storeParam);
+                $query->where('store_id', $store->id);
+            }
+
+            $audience = 'owner';
+        } else {
+            if (empty($user->store_id)) {
+                abort(403);
+            }
+            $store = Store::query()->find($user->store_id);
+            if ($store === null) {
+                abort(403);
+            }
+            TenantContext::set($store);
+
+            $query = Notification::query()
+                ->where('owner_id', $store->owner_id)
+                ->where('store_id', $store->id)
+                ->whereNull('read_at');
+
+            $audience = 'manager';
+        }
+
+        $ids = $query->get()
+            ->filter(fn (Notification $n): bool => $this->visibleTo($n, $audience))
+            ->pluck('id')
+            ->all();
+
+        $updated = $ids === [] ? 0 : Notification::query()
+            ->withoutGlobalScope(TenantScope::class)
+            ->whereIn('id', $ids)
+            ->whereNull('read_at')
+            ->update(['read_at' => now()]);
+
+        return response()->json(['data' => ['updated' => $updated]]);
+    }
+
     private function visibleTo(Notification $notification, string $audience): bool
     {
         $metaAudience = $notification->meta_json['audience'] ?? null;

@@ -21,6 +21,7 @@ class SalesPayment extends Model
         'store_id',
         'sale_invoice_id',
         'method',
+        'payment_account_id',
         'amount',
         'created_at',
     ];

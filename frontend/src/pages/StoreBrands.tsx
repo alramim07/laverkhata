@@ -1,8 +1,9 @@
-import { useParams } from 'react-router-dom'
 import BrandManager from '../components/BrandManager'
 
-/** Store dashboard brands (/:storeSlug/brands): this store only. */
+/**
+ * Store dashboard brands (/:storeSlug/brands): the same owner-wide shared
+ * list as the owner page. Managers can add/edit; only the owner can remove.
+ */
 export default function StoreBrands() {
-  const { storeSlug } = useParams<{ storeSlug: string }>()
-  return <BrandManager mode="store" storeSlug={storeSlug} />
+  return <BrandManager mode="store" />
 }

@@ -3,6 +3,7 @@ import { useParams, useSearchParams } from 'react-router-dom'
 import { api, resolveStoreId, type OwnerSummary } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import Pagination, { PAGE_SIZE } from '../components/Pagination'
+import { GlassyDatePicker } from '../components/GlassyDatePicker'
 
 interface PurchaseItem {
   id: string
@@ -167,7 +168,7 @@ function BrandSearchSelect({
           {filtered.length === 0 ? (
             <li className="px-3 py-2 text-sm text-text-muted">
               {brands.length === 0
-                ? 'No brands yet for this store.'
+                ? 'No brands yet. Add a brand from the Brands page.'
                 : 'No brands match your search.'}
             </li>
           ) : (
@@ -233,6 +234,7 @@ export default function StorePurchases() {
   const [purchases, setPurchases] = useState<PurchaseItem[]>([])
   const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([])
   const [brands, setBrands] = useState<BrandOption[]>([])
+  const [brandsError, setBrandsError] = useState<string | null>(null)
 
   // Purchase form fields
   const [supplierName, setSupplierName] = useState('')
@@ -313,11 +315,32 @@ export default function StorePurchases() {
   }, [storeSlug])
 
   useEffect(() => {
+    // Brands are owner-wide shared: load them unscoped, independent of
+    // store resolution, and surface failures instead of an empty dropdown.
+    void (async () => {
+      try {
+        const brandRes = await api<{ data?: BrandOption[] } | BrandOption[]>('/api/v1/brands')
+        const list = Array.isArray(brandRes) ? brandRes : (brandRes.data ?? [])
+        setBrands(
+          list
+            .filter((b) => (b.name ?? '').trim() !== '')
+            .map((b) => ({ id: String(b.id), name: b.name.trim() }))
+            .sort((a, b) => a.name.localeCompare(b.name)),
+        )
+        setBrandsError(null)
+      } catch (err) {
+        setBrandsError(
+          err instanceof Error
+            ? `Could not load brands: ${err.message}`
+            : 'Could not load brands.',
+        )
+      }
+    })()
     void (async () => {
       const targetId = await resolveStoreId(storeSlug)
       if (!targetId) return
       setStoreId(targetId)
-      const [purRes, supRes, brandRes] = await Promise.all([
+      const [purRes, supRes] = await Promise.all([
         api<{ data?: PurchaseItem[] } | PurchaseItem[]>(`/api/v1/purchases?store_id=${targetId}`).catch(
           (err: unknown) => {
             setToast(err instanceof Error ? err.message : 'Could not load purchases.')
@@ -325,13 +348,10 @@ export default function StorePurchases() {
           },
         ),
         api<{ data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>>(`/api/v1/suppliers?store_id=${targetId}`).catch(() => []),
-        // Brands for the current store; same endpoint Stock Purchase uses.
-        api<{ data?: BrandOption[] } | BrandOption[]>(`/api/v1/brands?store_id=${encodeURIComponent(targetId)}`).catch(() => []),
       ])
       setPurchases(Array.isArray(purRes) ? purRes : (purRes.data ?? []))
       const supList = Array.isArray(supRes) ? supRes : (supRes.data ?? [])
       setSuppliers(supList)
-      setBrands(Array.isArray(brandRes) ? brandRes : (brandRes.data ?? []))
     })()
   }, [storeSlug])
 
@@ -556,20 +576,28 @@ export default function StorePurchases() {
                 placeholder="Invoice No *"
                 className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
               />
-              <input
-                type="date"
+              <GlassyDatePicker
                 value={invDate}
-                onChange={(e) => setInvDate(e.target.value)}
+                onChange={setInvDate}
+                placeholder="Invoice Date"
                 className="rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+                allowClear
               />
-              <BrandSearchSelect
-                brands={brands}
-                brand={brand}
-                onChange={(nextBrand, nextBrandId) => {
-                  setBrand(nextBrand)
-                  setBrandId(nextBrandId)
-                }}
-              />
+              <div>
+                <BrandSearchSelect
+                  brands={brands}
+                  brand={brand}
+                  onChange={(nextBrand, nextBrandId) => {
+                    setBrand(nextBrand)
+                    setBrandId(nextBrandId)
+                  }}
+                />
+                {brandsError ? (
+                  <p className="mt-1 text-xs font-semibold text-accent-coral" role="alert">
+                    {brandsError}
+                  </p>
+                ) : null}
+              </div>
               <input
                 type="text"
                 value={productName}
@@ -639,6 +667,7 @@ export default function StorePurchases() {
           {/* Draft Purchase List */}
           <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4">
             <h2 className="text-lg font-semibold text-ink-dark">Purchase List</h2>
+            <Pagination position="top" page={safeDraftPage} total={draftRows.length} onPageChange={setDraftPage} />
             <div className="overflow-x-auto">
               <table className="min-w-full text-left text-sm">
                 <thead className="border-b border-silver-muted/60 text-text-muted">
@@ -715,6 +744,7 @@ export default function StorePurchases() {
         </div>
       ) : (
         <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)]">
+          <Pagination position="top" page={safeListPage} total={filteredPurchases.length} onPageChange={setListPage} />
           <table className="min-w-full text-left text-sm">
             <thead className="border-b border-silver-muted/60 text-text-muted">
               <tr>

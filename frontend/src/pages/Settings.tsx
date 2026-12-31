@@ -819,6 +819,7 @@ export default function Settings() {
 
         <div className="pt-2 space-y-3">
           <h3 className="text-sm font-semibold text-ink-dark">Manager's List</h3>
+          <Pagination position="top" page={safeManagersPage} total={managers.length} pageSize={PAGE_SIZE} onPageChange={setManagersPage} />
           <div className="overflow-x-auto">
           <table className="min-w-full text-left text-sm">
             <thead className="text-text-muted border-b border-silver-muted/60">

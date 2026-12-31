@@ -13,9 +13,11 @@ use App\Models\Manager;
 use App\Models\Owner;
 use App\Models\PaymentAccount;
 use App\Models\Store;
+use App\Services\JournalService;
 use App\Tenancy\TenantContext;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
@@ -25,6 +27,7 @@ final class FinanceController extends Controller
     public function __construct(
         private readonly ApproveExpense $approveExpense,
         private readonly CloseCashSession $closeCashSession,
+        private readonly JournalService $journal,
     ) {
     }
 
@@ -136,6 +139,10 @@ final class FinanceController extends Controller
             'amount' => ['required', 'numeric', 'gt:0'],
             'expense_date' => ['nullable', 'date_format:Y-m-d'],
             'receipt_ref' => ['nullable', 'string', 'max:100'],
+            // Paid From: null/absent = store Cash. A manager may pick
+            // another of their own store's payment accounts; the
+            // journal hook enforces the store match.
+            'payment_account_id' => ['nullable', 'string'],
         ]);
 
         $cause = trim((string) ($validated['cause'] ?? $validated['title'] ?? $validated['category'] ?? ''));
@@ -180,8 +187,28 @@ final class FinanceController extends Controller
         if (Schema::hasColumn('expenses', 'created_by_type')) {
             $attributes['created_by_type'] = $user instanceof Manager ? 'manager' : 'owner';
         }
+        if (Schema::hasColumn('expenses', 'payment_account_id')) {
+            $attributes['payment_account_id'] = $validated['payment_account_id'] ?? null;
+        }
 
-        $expense = Expense::query()->create($attributes);
+        try {
+            $expense = DB::transaction(function () use ($attributes, $store, $user): Expense {
+                $expense = Expense::query()->create($attributes);
+                // Approved immediately, so the journal posts now, in
+                // the same transaction: Dr cause account, Cr Paid From.
+                $this->journal->postExpense($expense, $store, [
+                    'created_by' => (string) $user->getAuthIdentifier(),
+                    'created_by_type' => $user instanceof Manager ? 'manager' : 'owner',
+                ]);
+
+                return $expense;
+            });
+        } catch (InvalidArgumentException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'errors' => ['payment_account_id' => [$e->getMessage()]],
+            ], 422);
+        }
 
         return response()->json(['data' => $this->expensePayload($expense)], 201);
     }
@@ -279,6 +306,28 @@ final class FinanceController extends Controller
             'is_active' => true,
         ]);
 
+        if (JournalService::available()) {
+            $chartAccount = $this->journal->paymentAccountAccount((string) $store->owner_id, $account);
+            // Opening balance after accounting start: Dr this account
+            // / Cr Capital (no-op before the opening entry).
+            $this->journal->postOpeningBalance(
+                (string) $store->owner_id,
+                'payment_account_opening',
+                (string) $account->id,
+                $chartAccount,
+                (string) $account->opening_balance,
+                true,
+                null,
+                null,
+                (string) $store->id,
+                'Opening balance '.$account->name,
+                [
+                    'created_by' => (string) $user->getAuthIdentifier(),
+                    'created_by_type' => $user instanceof Manager ? 'manager' : 'owner',
+                ],
+            );
+        }
+
         return response()->json(['data' => $this->accountPayload($account)], 201);
     }
 
@@ -307,6 +356,10 @@ final class FinanceController extends Controller
             'account_no' => $validated['account_no'] ?? null,
             'type' => $validated['type'],
         ]);
+        if (JournalService::available()) {
+            // Keep the mirrored chart account name in step.
+            $this->journal->paymentAccountAccount((string) $store->owner_id, $account->refresh());
+        }
 
         return response()->json(['data' => $this->accountPayload($account->refresh())]);
     }
@@ -324,7 +377,36 @@ final class FinanceController extends Controller
             abort(404);
         }
 
-        // PaymentAccount has no SoftDeletes — hard delete.
+        // Once money has moved through this account (journal lines or
+        // payment rows reference it), hard delete would orphan the
+        // books: deactivate instead so history stays readable.
+        $referenced = false;
+        if (Schema::hasTable('journal_lines') && Schema::hasTable('accounts')) {
+            $referenced = DB::table('journal_lines')
+                ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
+                ->where('accounts.payment_account_id', $account->id)
+                ->exists();
+        }
+        if (! $referenced && Schema::hasColumn('sales_payments', 'payment_account_id')) {
+            $referenced = DB::table('sales_payments')->where('payment_account_id', $account->id)->exists()
+                || DB::table('expenses')->where('payment_account_id', $account->id)->exists();
+        }
+        if ($referenced) {
+            $account->update(['is_active' => false]);
+            if (Schema::hasTable('accounts')) {
+                DB::table('accounts')
+                    ->where('payment_account_id', $account->id)
+                    ->update(['is_active' => false, 'updated_at' => now()]);
+            }
+
+            return response()->json(['status' => 'deactivated', 'data' => $this->accountPayload($account->refresh())]);
+        }
+
+        // No history: remove the mirrored chart account, then the
+        // payment account itself.
+        if (Schema::hasTable('accounts')) {
+            DB::table('accounts')->where('payment_account_id', $account->id)->delete();
+        }
         $account->delete();
 
         return response()->json(['status' => 'deleted']);
@@ -470,6 +552,7 @@ final class FinanceController extends Controller
             'created_by_type' => $expense->created_by_type ?? null,
             'created_by_name' => $names[(string) $createdBy] ?? 'Unknown',
             'status' => $expense->status,
+            'payment_account_id' => $expense->payment_account_id ?? null,
             'created_at' => $expense->created_at?->toIso8601String(),
         ];
     }

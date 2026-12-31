@@ -3,6 +3,12 @@ import { useParams } from 'react-router-dom'
 import { api, resolveStoreId } from '../api/client'
 import Pagination, { PAGE_SIZE } from '../components/Pagination'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import { GlassyMonthPicker, GlassySelect } from '../components/GlassyDatePicker'
+import {
+  PaymentAccountSelect,
+  paymentMethodName,
+  usePaymentAccounts,
+} from '../components/PaymentAccounts'
 
 type Tab = 'add' | 'list'
 type Period = 'monthly' | 'yearly'
@@ -120,6 +126,10 @@ export default function ExpenseReport() {
 
   const [cause, setCause] = useState('')
   const [amount, setAmount] = useState('')
+  // Paid From: '' = store Cash (default), otherwise a payment account id.
+  // Managers can change it for their own store; options are store-scoped.
+  const [paidFrom, setPaidFrom] = useState('')
+  const paymentAccounts = usePaymentAccounts(storeId)
   const [saving, setSaving] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
@@ -128,6 +138,7 @@ export default function ExpenseReport() {
   const [reportTotal, setReportTotal] = useState(0)
   const [reportLoading, setReportLoading] = useState(false)
   const [reportError, setReportError] = useState<string | null>(null)
+  const [reportPage, setReportPage] = useState(1)
 
   const [exportTarget, setExportTarget] = useState<ExportTarget | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -242,11 +253,18 @@ export default function ExpenseReport() {
       setSaving(true)
       await api('/api/v1/expenses', {
         method: 'POST',
-        body: JSON.stringify({ store_id: storeId, cause: cause.trim(), amount: value }),
+        body: JSON.stringify({
+          store_id: storeId,
+          cause: cause.trim(),
+          amount: value,
+          payment_account_id: paidFrom || null,
+          method: paymentMethodName(paymentAccounts.options, paidFrom),
+        }),
       })
       setToast(`Expense "${cause.trim()}" added successfully.`)
       setCause('')
       setAmount('')
+      setPaidFrom('')
       // Show the new entry: switch to the list on the current month.
       const nowMonth = currentYearMonth()
       setTab('list')
@@ -274,6 +292,7 @@ export default function ExpenseReport() {
   async function openViewReport(row: YearlyRow) {
     const yearMonth = normalizeYearMonth(row.month, year)
     setReportMonth({ yearMonth, label: monthLabel(yearMonth) })
+    setReportPage(1)
     setReportEntries([])
     setReportTotal(0)
     setReportError(null)
@@ -410,6 +429,8 @@ ${totalRow}</table>
   const totalPages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE))
   const safePage = Math.min(Math.max(1, page), totalPages)
   const pagedEntries = entries.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+  const safeReportPage = Math.min(reportPage, Math.max(1, Math.ceil(reportEntries.length / PAGE_SIZE)))
+  const pagedReportEntries = reportEntries.slice((safeReportPage - 1) * PAGE_SIZE, safeReportPage * PAGE_SIZE)
   const currentYear = new Date().getFullYear()
   const yearOptions = Array.from({ length: 11 }, (_, i) => String(currentYear - i))
   if (!yearOptions.includes(year)) yearOptions.push(year)
@@ -492,6 +513,23 @@ ${totalRow}</table>
                 className="w-full rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
               />
             </div>
+            <div>
+              <label className="block text-xs font-medium text-text-muted mb-1">
+                Paid From
+              </label>
+              <PaymentAccountSelect
+                value={paidFrom}
+                onChange={setPaidFrom}
+                options={paymentAccounts.options}
+                loading={paymentAccounts.loading}
+                cashLabel="Cash (default)"
+              />
+              {paymentAccounts.error ? (
+                <p className="mt-1 text-xs font-medium text-accent-coral">
+                  {paymentAccounts.error} Cash is still available.
+                </p>
+              ) : null}
+            </div>
           </div>
           <div className="flex justify-end">
             <button
@@ -514,26 +552,21 @@ ${totalRow}</table>
                 Yearly
               </button>
               {period === 'monthly' ? (
-                <input
-                  type="month"
+                <GlassyMonthPicker
                   value={month}
-                  onChange={(e) => changeMonth(e.target.value)}
-                  aria-label="Select month"
+                  onChange={changeMonth}
+                  placeholder="Select month"
+                  allowClear={false}
                   className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm font-medium text-ink-dark outline-none focus:border-brand-primary"
                 />
               ) : (
-                <select
+                <GlassySelect
                   value={year}
-                  onChange={(e) => changeYear(e.target.value)}
-                  aria-label="Select year"
+                  onChange={changeYear}
+                  options={yearOptions.map((option) => ({ value: option, label: option }))}
+                  placeholder="Select year"
                   className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm font-medium text-ink-dark outline-none focus:border-brand-primary"
-                >
-                  {yearOptions.map((option) => (
-                    <option key={option} value={option}>
-                      {option}
-                    </option>
-                  ))}
-                </select>
+                />
               )}
             </div>
             <button
@@ -579,6 +612,8 @@ ${totalRow}</table>
                   <p className="mt-1 text-sm text-text-muted">Add an expense from the Add Expense tab, or try another month.</p>
                 </div>
               ) : (
+                <>
+                <Pagination position="top" page={safePage} total={entries.length} onPageChange={setPage} />
                 <div className="overflow-x-auto">
                   <table className="min-w-full text-left text-sm">
                     <thead className="border-b border-silver-muted/60 text-text-muted">
@@ -609,6 +644,7 @@ ${totalRow}</table>
                   </table>
                   <Pagination page={safePage} total={entries.length} onPageChange={setPage} />
                 </div>
+                </>
               )
             ) : yearlyRows.length === 0 ? (
               <div className="rounded-2xl border-2 border-dashed border-silver-muted bg-white/40 px-6 py-10 text-center">
@@ -717,7 +753,9 @@ ${totalRow}</table>
                 <p className="text-base font-medium text-ink-dark">No expenses in this month</p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div>
+                <Pagination position="top" page={safeReportPage} total={reportEntries.length} onPageChange={setReportPage} />
+                <div className="overflow-x-auto">
                 <table className="min-w-full text-left text-sm">
                   <thead className="border-b border-silver-muted/60 text-text-muted">
                     <tr>
@@ -728,7 +766,7 @@ ${totalRow}</table>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-silver-muted/40">
-                    {reportEntries.map((entry) => (
+                    {pagedReportEntries.map((entry) => (
                       <tr key={entry.id} className="hover:bg-white/50 transition-colors">
                         <td className="py-3 pr-4 text-text-muted">{formatDate(entry.expense_date)}</td>
                         <td className="py-3 pr-4 font-medium text-ink-dark">{entry.cause}</td>
@@ -745,6 +783,8 @@ ${totalRow}</table>
                     </tr>
                   </tfoot>
                 </table>
+                </div>
+                <Pagination page={safeReportPage} total={reportEntries.length} onPageChange={setReportPage} />
               </div>
             )}
             <div className="flex justify-end gap-2 pt-2">

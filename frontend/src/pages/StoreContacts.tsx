@@ -4,6 +4,14 @@ import { useParams, useSearchParams } from 'react-router-dom'
 import { api, resolveStoreId } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import InvoicePaper, { type InvoicePaperData } from '../components/InvoicePaper'
+import Pagination from '../components/Pagination'
+import {
+  DuePaymentModal,
+  dueAmountFromRecord,
+  remainingDueFromResponse,
+  type DuePaymentPayload,
+  type DuePaymentResponse,
+} from '../components/PaymentAccounts'
 import {
   openInvoicePrintWindow,
   printInvoicePaper,
@@ -23,7 +31,10 @@ interface ContactItem {
   quantity?: number
   total_amount?: string | number
   due_amount?: string | number
+  opening_due?: string | number
+  total_due?: string | number
   invoices?: Array<{ id: string; invoice_number?: string | null; invoice_no?: string | null }>
+  invoices_count?: number
 }
 
 // Invoice show response, same shape StoreInvoices maps into InvoicePaper.
@@ -140,15 +151,30 @@ export default function StoreContacts() {
 
   const [suppliers, setSuppliers] = useState<ContactItem[]>([])
   const [customers, setCustomers] = useState<ContactItem[]>([])
+  const [customerSearch, setCustomerSearch] = useState('')
+  const [debouncedCustomerSearch, setDebouncedCustomerSearch] = useState('')
+  const [customerTotal, setCustomerTotal] = useState(0)
+  const [customerLastPage, setCustomerLastPage] = useState(1)
+  const [customersLoading, setCustomersLoading] = useState(false)
+  const [printing, setPrinting] = useState(false)
   const [page, setPage] = useState(1)
   const PAGE_SIZE = 25
   useEffect(() => { setPage(1) }, [tab])
   const [brands, setBrands] = useState<Array<{ id: string; name: string }>>([])
+  const [brandsError, setBrandsError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [printInvoiceData, setPrintInvoiceData] = useState<InvoicePaperData | null>(null)
   const [openingInvoiceId, setOpeningInvoiceId] = useState<string | null>(null)
+  // Due payment modal: customer due collection (owner + manager, own
+  // store) and supplier payment (owner only, enforced below + backend).
+  const [payTarget, setPayTarget] = useState<{
+    kind: 'customer' | 'supplier'
+    contact: ContactItem
+  } | null>(null)
+  const [customerRefreshKey, setCustomerRefreshKey] = useState(0)
 
   useEscapeClose(brandDropdownOpen, () => setBrandDropdownOpen(false))
+  useEscapeClose(payTarget !== null, () => setPayTarget(null))
   useEscapeClose(toast !== null, () => setToast(null))
 
   async function loadSuppliers() {
@@ -164,17 +190,32 @@ export default function StoreContacts() {
 
   useEffect(() => {
     void loadSuppliers()
+    // Brands are owner-wide shared: load them unscoped, independent of
+    // store resolution, and surface failures instead of hiding the field.
+    void (async () => {
+      try {
+        const br = await api<
+          { data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>
+        >('/api/v1/brands')
+        const list = Array.isArray(br) ? br : (br.data ?? [])
+        setBrands(
+          list
+            .filter((b) => (b.name ?? '').trim() !== '')
+            .map((b) => ({ id: String(b.id), name: b.name.trim() }))
+            .sort((a, b) => a.name.localeCompare(b.name)),
+        )
+        setBrandsError(null)
+      } catch (err) {
+        setBrandsError(
+          err instanceof Error ? `Could not load brands: ${err.message}` : 'Could not load brands.',
+        )
+      }
+    })()
     void (async () => {
       try {
         const targetId = await resolveStoreId(storeSlug)
         if (!targetId) return
         setStoreId(targetId)
-        const [cus, br] = await Promise.all([
-          api<{ data?: ContactItem[] } | ContactItem[]>(`/api/v1/customers?store_id=${targetId}`).catch(() => []),
-          api<{ data?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>>(`/api/v1/brands?store_id=${targetId}`).catch(() => []),
-        ])
-        setCustomers(Array.isArray(cus) ? cus : (cus.data ?? []))
-        setBrands(Array.isArray(br) ? br : (br.data ?? []))
       } catch {
         // ignore
       }
@@ -188,9 +229,97 @@ export default function StoreContacts() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab])
 
+  // Debounce customer search so typing does not fire a request per key.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedCustomerSearch(customerSearch), 300)
+    return () => window.clearTimeout(timer)
+  }, [customerSearch])
+
+  // Server-side customer pagination: one page plus meta totals for the
+  // current search. Previous rows stay visible while loading.
+  const customerFetchSeq = useRef(0)
+  useEffect(() => {
+    if (tab !== 'customers' || !storeId) return
+    const seq = ++customerFetchSeq.current
+    void (async () => {
+      try {
+        setCustomersLoading(true)
+        const params = new URLSearchParams({
+          store_id: storeId,
+          page: String(page),
+          per_page: String(PAGE_SIZE),
+        })
+        if (debouncedCustomerSearch.trim()) params.set('search', debouncedCustomerSearch.trim())
+        const res = await api<{
+          data?: ContactItem[]
+          meta?: { total?: number; last_page?: number }
+        }>(`/api/v1/customers?${params.toString()}`)
+        if (customerFetchSeq.current !== seq) return
+        setCustomers(res.data ?? [])
+        setCustomerTotal(res.meta?.total ?? (res.data ?? []).length)
+        setCustomerLastPage(res.meta?.last_page ?? 1)
+      } catch (err) {
+        if (customerFetchSeq.current !== seq) return
+        setToast(err instanceof Error ? err.message : 'Failed to load customers.')
+      } finally {
+        if (customerFetchSeq.current === seq) setCustomersLoading(false)
+      }
+    })()
+    // PAGE_SIZE is a constant for this screen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, storeId, page, debouncedCustomerSearch, customerRefreshKey])
+
+  // Step back to the last real page if rows were removed elsewhere.
+  useEffect(() => {
+    if (
+      tab === 'customers' && !customersLoading && customerTotal > 0 &&
+      customers.length === 0 && page > customerLastPage
+    ) {
+      setPage(customerLastPage)
+    }
+  }, [tab, customersLoading, customerTotal, customers.length, page, customerLastPage])
+
   function switchTab(t: 'add' | 'suppliers' | 'customers') {
     setTab(t)
     setSearchParams({ tab: t })
+  }
+
+  // Live due only; null when the backend sends no live-due field
+  // (supplier list sends opening_due only, which is not current due).
+  function contactDue(contact: ContactItem): number | null {
+    return dueAmountFromRecord(contact)
+  }
+
+  async function handleDuePayment(payload: DuePaymentPayload) {
+    if (!payTarget) return
+    const { kind, contact } = payTarget
+    if (kind === 'customer') {
+      if (!storeId) throw new Error('Store is still loading. Please try again.')
+      const res = await api<DuePaymentResponse>(`/api/v1/customers/${contact.id}/due-payment`, {
+        method: 'POST',
+        body: JSON.stringify({ ...payload, store_id: storeId }),
+      })
+      const remaining = remainingDueFromResponse(res)
+      setPayTarget(null)
+      setToast(
+        `Due payment of ${payload.amount.toFixed(2)} received from ${contact.name}.` +
+          (remaining !== null ? ` Remaining due: ${remaining.toFixed(2)}.` : ''),
+      )
+      // Refetch the customer page so the due amount updates in place.
+      setCustomerRefreshKey((key) => key + 1)
+    } else {
+      const res = await api<DuePaymentResponse>(`/api/v1/suppliers/${contact.id}/payment`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+      const remaining = remainingDueFromResponse(res)
+      setPayTarget(null)
+      setToast(
+        `Payment of ${payload.amount.toFixed(2)} sent to supplier ${contact.name}.` +
+          (remaining !== null ? ` Remaining due: ${remaining.toFixed(2)}.` : ''),
+      )
+      await loadSuppliers()
+    }
   }
 
   function handleMobileChange(val: string) {
@@ -241,13 +370,15 @@ export default function StoreContacts() {
     }
   }
 
-  const listRows = tab === 'suppliers' ? suppliers : customers
-  const totalPages = Math.max(1, Math.ceil(listRows.length / PAGE_SIZE))
+  const listTotal = tab === 'suppliers' ? suppliers.length : customerTotal
+  const totalPages = tab === 'suppliers'
+    ? Math.max(1, Math.ceil(suppliers.length / PAGE_SIZE))
+    : customerLastPage
   const safePage = Math.min(page, totalPages)
-  const pagedRows = listRows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
-  const pageNumbers = Array.from({ length: totalPages }, (_, i) => i + 1).filter(
-    (n) => n === 1 || n === totalPages || Math.abs(n - safePage) <= 2,
-  )
+  // Suppliers still page client-side; customers arrive as one server page.
+  const pagedRows = tab === 'suppliers'
+    ? suppliers.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+    : customers
 
   // Open one invoice in a new full-screen window, view only (no print dialog).
   // The window is opened synchronously in the click handler, before the
@@ -319,7 +450,7 @@ export default function StoreContacts() {
     }
   }
 
-  function printAll() {
+  async function printAll() {
     const esc = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
     const isCust = tab === 'customers'
     const head = isCust
@@ -327,13 +458,52 @@ export default function StoreContacts() {
       : '<th>Name</th><th>Mobile</th><th>Address</th>'
     const invoiceNumbers = (c: ContactItem) =>
       (c.invoices ?? []).map((inv) => inv.invoice_number || inv.invoice_no || inv.id).join(', ') || '—'
-    const body = listRows.map((c) => isCust
-      ? `<tr><td>${esc(c.name)}</td><td>${esc(c.mobile)}</td><td>${esc(invoiceNumbers(c))}</td><td>${esc(c.product_name || '—')}</td><td>${esc(c.quantity ?? c.purchases_count ?? 0)}</td><td>${esc(c.total_amount ?? '0.00')}</td><td>${(Number(c.due_amount ?? 0) || 0).toFixed(2)}</td></tr>`
-      : `<tr><td>${esc(c.name)}</td><td>${esc(c.mobile)}</td><td>${esc(c.address || c.alternate_number || '—')}</td></tr>`).join('')
+    const buildHtml = (rows: ContactItem[]) => {
+      const body = rows.map((c) => isCust
+        ? `<tr><td>${esc(c.name)}</td><td>${esc(c.mobile)}</td><td>${esc(invoiceNumbers(c))}</td><td>${esc(c.product_name || '—')}</td><td>${esc(c.quantity ?? c.purchases_count ?? 0)}</td><td>${esc(c.total_amount ?? '0.00')}</td><td>${dueAmountFromRecord(c)?.toFixed(2) ?? ''}</td></tr>`
+        : `<tr><td>${esc(c.name)}</td><td>${esc(c.mobile)}</td><td>${esc(c.address || c.alternate_number || '—')}</td></tr>`).join('')
+      return `<html><head><title>${isCust ? 'Customer List' : 'Supplier List'}</title><style>body{font-family:Arial,sans-serif;padding:24px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{border-bottom:1px solid #ddd;padding:8px;text-align:left}</style></head><body><h2>${isCust ? 'Customer List' : 'Supplier List'}</h2><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></body></html>`
+    }
+    // Open synchronously in the click handler so popup blockers allow
+    // it, then fill it once the export rows arrive.
     const w = window.open('', '_blank', `left=0,top=0,width=${window.screen.availWidth},height=${window.screen.availHeight}`)
-    if (!w) { window.print(); return }
-    w.document.write(`<html><head><title>${isCust ? 'Customer List' : 'Supplier List'}</title><style>body{font-family:Arial,sans-serif;padding:24px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{border-bottom:1px solid #ddd;padding:8px;text-align:left}</style></head><body><h2>${isCust ? 'Customer List' : 'Supplier List'}</h2><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></body></html>`)
-    w.document.close(); w.focus(); setTimeout(() => { w.print() }, 300)
+    if (!isCust) {
+      if (!w) { window.print(); return }
+      w.document.write(buildHtml(suppliers))
+      w.document.close(); w.focus(); setTimeout(() => { w.print() }, 300)
+      return
+    }
+    if (!storeId) {
+      setToast('Store is still loading. Please try again.')
+      if (w && !w.closed) w.close()
+      return
+    }
+    if (w) {
+      w.document.write('<html><body style="font-family:Arial,sans-serif;padding:24px">Loading customer list…</body></html>')
+      w.document.close()
+    }
+    try {
+      setPrinting(true)
+      // Print/PDF covers every filtered customer, not just this page.
+      const params = new URLSearchParams({ store_id: storeId, all: '1' })
+      if (customerSearch.trim()) params.set('search', customerSearch.trim())
+      const res = await api<{ data?: ContactItem[] }>(`/api/v1/customers?${params.toString()}`)
+      const rows = res.data ?? []
+      if (!w) { window.print(); return }
+      w.document.open()
+      w.document.write(buildHtml(rows))
+      w.document.close(); w.focus(); setTimeout(() => { w.print() }, 300)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not load customer list for printing.'
+      setToast(message)
+      if (w && !w.closed) {
+        w.document.open()
+        w.document.write(`<html><body style="font-family:Arial,sans-serif;padding:24px">${esc(message)}</body></html>`)
+        w.document.close()
+      }
+    } finally {
+      setPrinting(false)
+    }
   }
 
   return (
@@ -414,9 +584,13 @@ export default function StoreContacts() {
               />
             </div>
 
-            {brands.length > 0 ? (
-              <div className="relative" ref={brandDropdownRef}>
+            <div className="relative" ref={brandDropdownRef}>
                 <label className="block text-xs font-medium text-text-muted mb-1">Brands</label>
+                {brandsError ? (
+                  <p className="mb-1 text-xs font-semibold text-accent-coral" role="alert">
+                    {brandsError}
+                  </p>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => setBrandDropdownOpen((o) => !o)}
@@ -443,6 +617,11 @@ export default function StoreContacts() {
                       className="w-full rounded-lg border bg-white px-3 py-1.5 text-xs text-ink-dark"
                     />
                     <div className="max-h-40 overflow-y-auto space-y-1">
+                      {brands.length === 0 ? (
+                        <p className="px-2 py-1.5 text-sm text-text-muted">
+                          No brands yet. Add a brand from the Brands page.
+                        </p>
+                      ) : null}
                       {brands
                         .filter((b) => b.name.toLowerCase().includes(brandSearch.trim().toLowerCase()))
                         .map((b) => (
@@ -465,8 +644,7 @@ export default function StoreContacts() {
                     </div>
                   </div>
                 ) : null}
-              </div>
-            ) : null}
+            </div>
           </div>
 
           {false ? (
@@ -535,13 +713,30 @@ export default function StoreContacts() {
             </h2>
             <button
               type="button"
-              onClick={printAll}
-              className="rounded-lg border border-white/80 bg-white/80 px-3 py-1.5 text-xs font-semibold text-brand-deep"
+              onClick={() => void printAll()}
+              disabled={printing}
+              className="rounded-lg border border-white/80 bg-white/80 px-3 py-1.5 text-xs font-semibold text-brand-deep disabled:opacity-50"
             >
-              Print / PDF
+              {printing ? 'Preparing…' : 'Print / PDF'}
             </button>
           </div>
-          <div className="overflow-x-auto">
+          {tab === 'customers' ? (
+            <div className="mb-4 flex flex-wrap items-center gap-3">
+              <input
+                type="search"
+                value={customerSearch}
+                onChange={(e) => { setCustomerSearch(e.target.value); setPage(1) }}
+                placeholder="Search by name, mobile or invoice number..."
+                aria-label="Search customers"
+                className="w-full max-w-md rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm text-ink-dark outline-none focus:border-brand-primary"
+              />
+              {customersLoading && customers.length > 0 ? (
+                <span className="text-xs font-medium text-text-muted">Updating…</span>
+              ) : null}
+            </div>
+          ) : null}
+          <Pagination position="top" page={safePage} total={listTotal} pageSize={PAGE_SIZE} onPageChange={setPage} />
+          <div className={`overflow-x-auto ${tab === 'customers' && customersLoading ? 'opacity-60' : ''}`} aria-busy={tab === 'customers' && customersLoading}>
             <table className="min-w-full text-left text-sm">
               <thead className="border-b border-silver-muted/60 text-text-muted">
                 <tr>
@@ -553,18 +748,25 @@ export default function StoreContacts() {
                       <th className="pb-2 pr-4">Product Name/Model</th>
                       <th className="pb-2 pr-4">Quantity</th>
                       <th className="pb-2 pr-4">Total Amount</th>
-                      <th className="pb-2">Due Amount</th>
+                      <th className="pb-2 pr-4">Due Amount</th>
+                      <th className="pb-2">Action</th>
                     </>
                   ) : (
-                    <th className="pb-2">Address</th>
+                    <>
+                      <th className="pb-2 pr-4">Address</th>
+                      {!isManager ? <th className="pb-2 pr-4">Due Amount</th> : null}
+                      {!isManager ? <th className="pb-2">Action</th> : null}
+                    </>
                   )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-silver-muted/40">
-                {listRows.length === 0 ? (
+                {pagedRows.length === 0 ? (
                   <tr>
-                    <td colSpan={tab === 'customers' ? 7 : 3} className="py-6 text-center text-text-muted">
-                      {tab === 'suppliers' ? 'No suppliers found.' : 'No customers found.'}
+                    <td colSpan={tab === 'customers' ? 8 : isManager ? 3 : 5} className="py-6 text-center text-text-muted">
+                      {tab === 'customers' && customersLoading
+                        ? 'Loading customers…'
+                        : tab === 'suppliers' ? 'No suppliers found.' : 'No customers found.'}
                     </td>
                   </tr>
                 ) : null}
@@ -594,6 +796,11 @@ export default function StoreContacts() {
                                   </button>
                                 )
                               })}
+                              {(c.invoices_count ?? 0) > (c.invoices ?? []).length ? (
+                                <span className="text-xs text-text-muted">
+                                  +{(c.invoices_count ?? 0) - (c.invoices ?? []).length} more
+                                </span>
+                              ) : null}
                             </span>
                           )}
                         </td>
@@ -601,40 +808,75 @@ export default function StoreContacts() {
                         <td className="py-2.5 pr-4 text-text-muted">{c.quantity ?? c.purchases_count ?? 0}</td>
                         <td className="py-2.5 pr-4 font-medium text-ink-dark">{c.total_amount ?? '0.00'}</td>
                         <td
-                          className={`py-2.5 font-bold ${
-                            Number(c.due_amount ?? 0) > 0 ? 'text-accent-coral' : 'text-text-muted'
+                          className={`py-2.5 pr-4 font-bold ${
+                            (contactDue(c) ?? 0) > 0 ? 'text-accent-coral' : 'text-text-muted'
                           }`}
                         >
-                          {(Number(c.due_amount ?? 0) || 0).toFixed(2)}
+                          {contactDue(c)?.toFixed(2) ?? '—'}
+                        </td>
+                        <td className="py-2.5">
+                          {(contactDue(c) ?? 0) > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => setPayTarget({ kind: 'customer', contact: c })}
+                              className="rounded-lg bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-3 py-1.5 text-xs font-semibold text-white shadow-brand"
+                            >
+                              Collect Due
+                            </button>
+                          ) : (
+                            <span className="text-xs text-text-muted">No due</span>
+                          )}
                         </td>
                       </>
                     ) : (
-                      <td className="py-2.5 text-text-muted">{c.address || c.alternate_number || '—'}</td>
+                      <>
+                        <td className="py-2.5 pr-4 text-text-muted">{c.address || c.alternate_number || '—'}</td>
+                        {!isManager ? (
+                          <td
+                            className={`py-2.5 pr-4 font-bold ${
+                              (contactDue(c) ?? 0) > 0 ? 'text-accent-coral' : 'text-text-muted'
+                            }`}
+                          >
+                            {contactDue(c)?.toFixed(2) ?? '—'}
+                          </td>
+                        ) : null}
+                        {!isManager ? (
+                          <td className="py-2.5">
+                            <button
+                              type="button"
+                              onClick={() => setPayTarget({ kind: 'supplier', contact: c })}
+                              className="rounded-lg bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-3 py-1.5 text-xs font-semibold text-white shadow-brand"
+                            >
+                              Pay Supplier
+                            </button>
+                          </td>
+                        ) : null}
+                      </>
                     )}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          {listRows.length > 0 ? (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs text-text-muted">Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, listRows.length)} of {listRows.length}</p>
-              {totalPages > 1 ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button type="button" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)} className="rounded-lg border border-white/80 bg-white/80 px-3 py-1.5 text-xs font-semibold text-brand-deep disabled:opacity-40">Previous</button>
-                  {pageNumbers.map((n, i) => (
-                    <span key={n} className="flex items-center gap-1.5">
-                      {i > 0 && n - pageNumbers[i - 1] > 1 ? <span className="text-xs text-text-muted">…</span> : null}
-                      <button type="button" onClick={() => setPage(n)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${n === safePage ? 'bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] text-white' : 'border border-white/80 bg-white/80 text-brand-deep'}`}>{n}</button>
-                    </span>
-                  ))}
-                  <button type="button" disabled={safePage >= totalPages} onClick={() => setPage(safePage + 1)} className="rounded-lg border border-white/80 bg-white/80 px-3 py-1.5 text-xs font-semibold text-brand-deep disabled:opacity-40">Next</button>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+          <Pagination page={safePage} total={listTotal} pageSize={PAGE_SIZE} onPageChange={setPage} />
         </section>
       )}
+
+      {payTarget ? (
+        <DuePaymentModal
+          title={payTarget.kind === 'customer' ? 'Collect Customer Due' : 'Pay Supplier'}
+          subtitle={
+            payTarget.kind === 'customer'
+              ? `Receive a due payment from ${payTarget.contact.name} (${payTarget.contact.mobile}). A journal entry is posted automatically.`
+              : `Pay ${payTarget.contact.name} (${payTarget.contact.mobile}) against supplier due. A journal entry is posted automatically.`
+          }
+          dueAmount={contactDue(payTarget.contact)}
+          storeId={storeId}
+          submitLabel={payTarget.kind === 'customer' ? 'Receive Payment' : 'Pay Supplier'}
+          onClose={() => setPayTarget(null)}
+          onSubmit={handleDuePayment}
+        />
+      ) : null}
 
       {/* Offscreen invoice paper cloned into the full-screen print window
           when an invoice number in the Customer List is clicked. */}

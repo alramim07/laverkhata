@@ -54,6 +54,9 @@ class LicenseClientTest extends TestCase
         config([
             'license.admin_url' => 'https://admin.example.test',
             'license.domain' => 'shop.example.test',
+            // Actual hosted URL, deliberately different from the
+            // LAVERKHATA_DOMAIN license identity.
+            'app.url' => 'http://127.0.0.1:8080',
         ]);
         Cache::flush();
         RateLimiter::clear('login:ip:127.0.0.1');
@@ -272,6 +275,7 @@ class LicenseClientTest extends TestCase
         $this->assertCount(1, $requests);
         $this->assertSame('http://localhost:8000/api/pos/activation-request', $requests[0]['url']);
         $this->assertSame('store1.localhost', $requests[0]['payload']['domain']);
+        $this->assertSame('http://127.0.0.1:8080', $requests[0]['payload']['app_url']);
     }
 
     public function test_first_owner_login_sends_activation_request_with_public_key_and_blocks_pos(): void
@@ -299,6 +303,7 @@ class LicenseClientTest extends TestCase
         $this->assertCount(1, $requests);
         $payload = $requests[0]['payload'];
         $this->assertSame('shop.example.test', $payload['domain']);
+        $this->assertSame('http://127.0.0.1:8080', $payload['app_url']);
         $this->assertSame('Test Gadgets', $payload['company_name']);
         $this->assertSame('01700000000', $payload['phone']);
 
@@ -421,7 +426,10 @@ class LicenseClientTest extends TestCase
 
         $checks = $this->adminRequestsTo('/api/pos/license-check');
         $this->assertCount(1, $checks);
-        $this->assertSame(['domain' => 'shop.example.test'], $checks[0]['payload']);
+        $this->assertSame([
+            'domain' => 'shop.example.test',
+            'app_url' => 'http://127.0.0.1:8080',
+        ], $checks[0]['payload']);
 
         $sent = $checks[0]['request'];
         $timestamp = $sent->header('X-Laverkhata-Timestamp')[0] ?? '';
@@ -639,35 +647,37 @@ class LicenseClientTest extends TestCase
         $this->assertCount(1, $this->adminRequestsTo('/api/pos/activation-request'));
     }
 
-    public function test_grace_allows_pos_when_admin_unreachable_within_seven_days(): void
+    public function test_local_license_record_decides_until_expiry_without_tms(): void
     {
         $owner = $this->makeOwner();
         $this->approveActivation($owner);
 
+        // TMS unreachable and last contact days ago: the unexpired
+        // license record in the POS database is final, no grace.
         $this->travel(2)->days();
         $this->licenseCheckMode = 'unreachable';
 
-        // Explicit forced check hits the unreachable admin site and
-        // falls back to the cached status within the grace window.
         $status = app(LicenseService::class)->status(force: true, owner: $owner);
         $this->assertFalse($status['blocked']);
         $this->assertTrue($status['active']);
-        $this->assertTrue($status['grace']);
+        $this->assertFalse($status['grace']);
 
         $this->travelBack();
     }
 
-    public function test_grace_expires_after_seven_days_unreachable(): void
+    public function test_local_license_still_active_after_long_tms_outage(): void
     {
         $owner = $this->makeOwner();
         $this->approveActivation($owner);
 
-        $this->travel(8)->days();
+        // No 7-day grace cutoff anymore: only the expire date in
+        // the local record blocks the POS.
+        $this->travel(20)->days();
         $this->licenseCheckMode = 'unreachable';
 
         $status = app(LicenseService::class)->status(force: true, owner: $owner);
-        $this->assertTrue($status['blocked']);
-        $this->assertSame('grace_expired', $status['status']);
+        $this->assertFalse($status['blocked']);
+        $this->assertTrue($status['active']);
 
         $this->travelBack();
     }

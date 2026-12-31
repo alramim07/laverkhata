@@ -125,6 +125,7 @@ export default function DeletedProducts() {
           </div>
         ) : (
           <>
+          <Pagination position="top" page={safePage} total={products.length} onPageChange={setPage} />
           <div className="overflow-x-auto">
             <table className="min-w-full text-left text-sm">
               <thead className="border-b border-silver-muted/60 text-text-muted">

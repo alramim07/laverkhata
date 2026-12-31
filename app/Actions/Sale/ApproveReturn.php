@@ -10,6 +10,7 @@ use App\Models\Product;
 use App\Models\SaleInvoice;
 use App\Models\SaleReturn;
 use App\Models\SerializedUnit;
+use App\Services\JournalService;
 use App\Tenancy\TenantContext;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -21,6 +22,7 @@ final class ApproveReturn
     public function __construct(
         private readonly PostMovement $postMovement,
         private readonly AuditLogger $audit,
+        private readonly JournalService $journal,
     ) {
     }
 
@@ -71,6 +73,17 @@ final class ApproveReturn
             $return->status = 'approved';
             $return->approved_by = $actorId;
             $return->save();
+
+            // Return journal, same transaction. Sellable = restock
+            // (COGS reversal); damaged/quarantine/repair = kept, no
+            // COGS reversal. Source is the invoice, so this can never
+            // double-post with the delete-invoice return path.
+            $this->journal->postReturn(
+                $invoice,
+                TenantContext::store(),
+                $return->classification === 'sellable',
+                ['created_by' => $actorId, 'created_by_type' => 'owner'],
+            );
 
             $this->audit->record('sale.return_approved', 'sale_return', $return->id, ['status' => 'pending'], [
                 'status' => 'approved',

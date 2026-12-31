@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { api, resolveStoreId, type OwnerSummary } from '../api/client'
+import { api, getToken, resolveStoreId, type OwnerSummary } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import Pagination, { PAGE_SIZE } from '../components/Pagination'
 
@@ -42,8 +42,22 @@ export default function Products() {
   const [allSupplierNames, setAllSupplierNames] = useState<string[]>([])
   const [sortBy, setSortBy] = useState<'default' | 'name-asc' | 'name-desc' | 'price-asc' | 'price-desc'>('default')
   const [allBrandNames, setAllBrandNames] = useState<string[]>([])
+  const [brandOptionsError, setBrandOptionsError] = useState<string | null>(null)
   const [allCategoryNames, setAllCategoryNames] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
+  const [ready, setReady] = useState(false)
+  const [total, setTotal] = useState(0)
+  const [totalAll, setTotalAll] = useState(0)
+  const [lastPage, setLastPage] = useState(1)
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
+  const [exporting, setExporting] = useState(false)
+  const [filterOptions, setFilterOptions] = useState<{
+    suppliers: string[]
+    has_no_brand: boolean
+    has_no_category: boolean
+    has_no_supplier: boolean
+  }>({ suppliers: [], has_no_brand: false, has_no_category: false, has_no_supplier: false })
   const [page, setPage] = useState(1)
   const [deleteTarget, setDeleteTarget] = useState<ProductItem | null>(null)
   const [deleteRemarks, setDeleteRemarks] = useState('')
@@ -55,21 +69,47 @@ export default function Products() {
   })
   const [message, setMessage] = useState<string | null>(null)
 
-  const loadForStore = useCallback(async (targetStoreId: string): Promise<ProductItem[]> => {
-    const data = await api<{ data?: ProductItem[] } | ProductItem[]>(
-      `/api/v1/products?store_id=${encodeURIComponent(targetStoreId)}`,
-    )
-    return Array.isArray(data) ? data : (data.data ?? [])
-  }, [])
+  // Server-side pagination: the list endpoint returns one page plus
+  // meta totals for the current search/filters/sort and store scope
+  // (one store, or "all" for the owner across all their stores).
+  const listParams = useCallback(
+    (forExport = false) => {
+      const params = new URLSearchParams({ store_id: storeId })
+      if (forExport) {
+        params.set('all', '1')
+      } else {
+        params.set('page', String(page))
+        params.set('per_page', String(PAGE_SIZE))
+        params.set('include_filter_options', '1')
+      }
+      const term = (forExport ? search : debouncedSearch).trim()
+      if (term) params.set('search', term)
+      if (brandFilter !== 'all') params.set('brand', brandFilter)
+      if (categoryFilter !== 'all') params.set('category', categoryFilter)
+      if (supplierFilter !== 'all') params.set('supplier', supplierFilter)
+      if (sortBy !== 'default') params.set('sort', sortBy)
+      return params
+    },
+    [storeId, page, search, debouncedSearch, brandFilter, categoryFilter, supplierFilter, sortBy],
+  )
+
+  // Debounce the search box so typing does not fire a request per key.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 300)
+    return () => window.clearTimeout(timer)
+  }, [search])
 
   // Dropdown options come from the Brands/Categories lists themselves, not
   // only from products (purchase-created products may have none assigned).
+  // Brands are owner-wide shared, so one unscoped call loads every brand
+  // for the filter; categories stay per store. A brand load failure is
+  // shown to the user, never swallowed as an empty list.
   const loadFilterOptions = useCallback(async (storeIds: string[]) => {
-    const fetchNames = async (path: string): Promise<string[]> => {
+    const fetchCategoryNames = async (): Promise<string[]> => {
       const perStore = await Promise.all(
         storeIds.map(async (id) => {
           const res = await api<{ data?: { name: string }[] } | { name: string }[]>(
-            `${path}?store_id=${encodeURIComponent(id)}`,
+            `/api/v1/categories?store_id=${encodeURIComponent(id)}`,
           ).catch(() => [])
           const list = Array.isArray(res) ? res : (res.data ?? [])
           return list.map((item) => item.name).filter(Boolean)
@@ -77,11 +117,25 @@ export default function Products() {
       )
       return [...new Set(perStore.flat())].sort((a, b) => a.localeCompare(b))
     }
-    const [brands, categories] = await Promise.all([
-      fetchNames('/api/v1/brands'),
-      fetchNames('/api/v1/categories'),
-    ])
-    setAllBrandNames(brands)
+    const loadBrandNames = async (): Promise<void> => {
+      try {
+        const res = await api<{ data?: { name: string }[] } | { name: string }[]>('/api/v1/brands')
+        const list = Array.isArray(res) ? res : (res.data ?? [])
+        setAllBrandNames(
+          [...new Set(list.map((item) => item.name).filter(Boolean))].sort((a, b) =>
+            a.localeCompare(b),
+          ),
+        )
+        setBrandOptionsError(null)
+      } catch (err) {
+        setBrandOptionsError(
+          err instanceof Error
+            ? `Could not load brands for the filter: ${err.message}`
+            : 'Could not load brands for the filter.',
+        )
+      }
+    }
+    const [, categories] = await Promise.all([loadBrandNames(), fetchCategoryNames()])
     setAllCategoryNames(categories)
     // Suppliers are owner-wide shared, so one call covers every store.
     const supplierRes = await api<{ data?: { name: string }[] } | { name: string }[]>(
@@ -95,72 +149,117 @@ export default function Products() {
     )
   }, [])
 
+  // Resolve who is viewing and which store scope applies, once.
   useEffect(() => {
-    setPage(1)
     void (async () => {
       try {
-        setLoading(true)
         if (storeSlug) {
           const targetId = await resolveStoreId(storeSlug)
           setStoreId(targetId)
-          setProducts(targetId ? await loadForStore(targetId) : [])
-          if (targetId) void loadFilterOptions([targetId])
+          void loadFilterOptions(targetId ? [targetId] : [])
+          setReady(Boolean(targetId))
+          if (!targetId) setLoading(false)
           return
         }
 
         const [me, summary] = await Promise.all([
           api<{ role?: string; user?: { role?: string } }>('/api/v1/me'),
-          api<OwnerSummary>('/api/v1/owner/summary'),
+          api<OwnerSummary>('/api/v1/owner/summary').catch(() => null),
         ])
         const role = me.role ?? me.user?.role ?? 'owner'
-        setIsOwner(role === 'owner' || role === 'super_admin')
-        setStores(summary.store_list)
-
-        // Super admin sees every store's products, each row labeled with its
-        // store; stock stays separate per store (never merged).
-        const perStore = await Promise.all(
-          summary.store_list.map(async (store) => {
-            const list = await loadForStore(String(store.id)).catch(() => [])
-            return list.map((p) => ({ ...p, store_id: p.store_id || String(store.id), store_name: p.store_name || store.name }))
-          }),
-        )
-        setProducts(perStore.flat())
-        void loadFilterOptions(summary.store_list.map((store) => String(store.id)))
+        const owner = role === 'owner' || role === 'super_admin'
+        setIsOwner(owner)
+        if (!owner) {
+          // A manager is locked to their own store, never "all".
+          const targetId = await resolveStoreId()
+          setStoreId(targetId)
+          void loadFilterOptions(targetId ? [targetId] : [])
+          setReady(Boolean(targetId))
+          if (!targetId) setLoading(false)
+          return
+        }
+        const storeList = summary?.store_list ?? []
+        setStores(storeList)
+        setStoreId('all')
+        void loadFilterOptions(storeList.map((store) => String(store.id)))
+        setReady(true)
       } catch (err) {
-        setProducts([])
         setMessage(err instanceof Error ? err.message : 'Could not load products.')
-      } finally {
         setLoading(false)
       }
     })()
-  }, [storeSlug, loadForStore, loadFilterOptions])
+  }, [storeSlug, loadFilterOptions])
 
-  async function handleStoreChange(nextStoreId: string) {
+  // Fetch the current page whenever scope/search/filters/sort/page change.
+  // Previous rows stay visible while the next page loads (no flicker);
+  // a request counter drops stale responses.
+  const fetchSeq = useRef(0)
+  useEffect(() => {
+    if (!ready || !storeId) return
+    const seq = ++fetchSeq.current
+    void (async () => {
+      try {
+        setLoading(true)
+        const res = await api<{
+          data?: ProductItem[]
+          meta?: { total?: number; total_all?: number; last_page?: number }
+          filter_options?: typeof filterOptions
+        }>(`/api/v1/products?${listParams().toString()}`)
+        if (fetchSeq.current !== seq) return
+        setProducts(res.data ?? [])
+        setTotal(res.meta?.total ?? (res.data ?? []).length)
+        setTotalAll(res.meta?.total_all ?? res.meta?.total ?? (res.data ?? []).length)
+        setLastPage(res.meta?.last_page ?? 1)
+        if (res.filter_options) setFilterOptions(res.filter_options)
+      } catch (err) {
+        if (fetchSeq.current !== seq) return
+        setMessage(err instanceof Error ? err.message : 'Could not load products.')
+      } finally {
+        if (fetchSeq.current === seq) setLoading(false)
+      }
+    })()
+  }, [ready, storeId, listParams, reloadKey])
+
+  // If rows were deleted elsewhere, step back to the last real page.
+  useEffect(() => {
+    if (ready && !loading && total > 0 && products.length === 0 && page > lastPage) {
+      setPage(lastPage)
+    }
+  }, [ready, loading, total, products.length, page, lastPage])
+
+  function handleStoreChange(nextStoreId: string) {
     setPage(1)
     setStoreId(nextStoreId)
-    setBrandFilter('all')
+    // Brand filter stays: brands are owner-wide, so the selected brand is
+    // still valid for whichever store's stock is shown.
     setCategoryFilter('all')
     setSupplierFilter('all')
     void loadFilterOptions(
       nextStoreId === 'all' ? stores.map((store) => String(store.id)) : [nextStoreId],
     )
+  }
+
+  async function exportCsv() {
     try {
-      setLoading(true)
-      if (nextStoreId === 'all') {
-        const perStore = await Promise.all(
-          stores.map(async (store) => {
-            const list = await loadForStore(String(store.id)).catch(() => [])
-            return list.map((p) => ({ ...p, store_id: p.store_id || String(store.id), store_name: p.store_name || store.name }))
-          }),
-        )
-        setProducts(perStore.flat())
-      } else {
-        setProducts(await loadForStore(nextStoreId))
-      }
-    } catch {
-      setProducts([])
+      setExporting(true)
+      const response = await fetch(`/api/v1/products/export?${listParams(true).toString()}`, {
+        headers: {
+          Accept: 'text/csv',
+          ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
+        },
+      })
+      if (!response.ok) throw new Error('Could not export products.')
+      const blob = await response.blob()
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'products.csv'
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Could not export products.')
     } finally {
-      setLoading(false)
+      setExporting(false)
     }
   }
 
@@ -173,7 +272,10 @@ export default function Products() {
         method: 'DELETE',
         body: JSON.stringify({ remarks: deleteRemarks.trim() }),
       })
-      setProducts((prev) => prev.filter((p) => p.id !== target.id))
+      // Refetch the page so totals/pagination stay server-true; step
+      // back a page when the last row of a later page was deleted.
+      if (products.length === 1 && page > 1) setPage(page - 1)
+      else setReloadKey((key) => key + 1)
       setDeleteTarget(null)
       setDeleteRemarks('')
       setMessage(`Product deleted. It is now in Super Admin's Deleted Products list.`)
@@ -184,53 +286,23 @@ export default function Products() {
     }
   }
 
-  const brandOf = (p: ProductItem) => p.brand_name || p.brand?.name || 'No Brand'
-  const categoryOf = (p: ProductItem) => p.category_name || 'No Category'
-  const supplierOf = (p: ProductItem) => p.supplier_name || p.supplier?.name || 'No Supplier'
-  const priceOf = (p: ProductItem) => Number(p.selling_price ?? p.sale_price ?? 0) || 0
   const formatPrice = (value?: string | number | null) => (Number(value ?? 0) || 0).toFixed(2)
 
-  const brandOptions = [...new Set([...allBrandNames, ...products.map(brandOf)])].sort((a, b) =>
-    a.localeCompare(b),
-  )
-  const categoryOptions = [...new Set([...allCategoryNames, ...products.map(categoryOf)])].sort((a, b) =>
-    a.localeCompare(b),
-  )
-  const supplierOptions = [...new Set([...allSupplierNames, ...products.map(supplierOf)])].sort(
-    (a, b) => a.localeCompare(b),
-  )
-
-  const filtered = products
-    .filter((p) => {
-      if (brandFilter !== 'all' && brandOf(p) !== brandFilter) return false
-      if (categoryFilter !== 'all' && categoryOf(p) !== categoryFilter) return false
-      if (supplierFilter !== 'all' && supplierOf(p) !== supplierFilter) return false
-      const q = search.trim().toLowerCase()
-      if (!q) return true
-      return (
-        p.name.toLowerCase().includes(q) ||
-        (p.sku ?? '').toLowerCase().includes(q) ||
-        (p.imei ?? '').toLowerCase().includes(q) ||
-        brandOf(p).toLowerCase().includes(q) ||
-        categoryOf(p).toLowerCase().includes(q) ||
-        supplierOf(p).toLowerCase().includes(q) ||
-        (p.store_name ?? '').toLowerCase().includes(q)
-      )
-    })
-    .sort((a, b) => {
-      switch (sortBy) {
-        case 'name-asc':
-          return a.name.localeCompare(b.name)
-        case 'name-desc':
-          return b.name.localeCompare(a.name)
-        case 'price-asc':
-          return priceOf(a) - priceOf(b)
-        case 'price-desc':
-          return priceOf(b) - priceOf(a)
-        default:
-          return 0
-      }
-    })
+  const brandOptions = [
+    ...allBrandNames,
+    ...(filterOptions.has_no_brand ? ['No Brand'] : []),
+  ].sort((a, b) => a.localeCompare(b))
+  const categoryOptions = [
+    ...allCategoryNames,
+    ...(filterOptions.has_no_category ? ['No Category'] : []),
+  ].sort((a, b) => a.localeCompare(b))
+  const supplierOptions = [
+    ...new Set([
+      ...allSupplierNames,
+      ...filterOptions.suppliers,
+      ...(filterOptions.has_no_supplier ? ['No Supplier'] : []),
+    ]),
+  ].sort((a, b) => a.localeCompare(b))
 
   const filtersActive = search.trim() !== '' || brandFilter !== 'all' || categoryFilter !== 'all' || supplierFilter !== 'all' || sortBy !== 'default'
 
@@ -242,10 +314,6 @@ export default function Products() {
     setSupplierFilter('all')
     setSortBy('default')
   }
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
-  const safePage = Math.min(Math.max(1, page), totalPages)
-  const paged = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
 
   const showStoreColumn = !storeSlug
 
@@ -270,7 +338,7 @@ export default function Products() {
           <div className="flex flex-wrap items-center gap-3">
             <select
               value={storeId}
-              onChange={(e) => void handleStoreChange(e.target.value)}
+              onChange={(e) => handleStoreChange(e.target.value)}
               className="rounded-xl border border-white/80 bg-white/80 px-4 py-2.5 text-sm font-medium text-ink-dark outline-none focus:border-brand-primary"
             >
               <option value="all">All Stores</option>
@@ -296,9 +364,21 @@ export default function Products() {
             <h2 className="text-lg font-semibold text-ink-dark">
               Stock List{' '}
               <span className="text-sm font-medium text-text-muted">
-                ({filtered.length} of {products.length})
+                ({total} of {totalAll})
               </span>
             </h2>
+            <span className="flex flex-wrap items-center gap-2">
+            {loading && products.length > 0 ? (
+              <span className="text-xs font-medium text-text-muted">Updating…</span>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void exportCsv()}
+              disabled={exporting || !ready}
+              className="rounded-xl border border-white/80 bg-white/80 px-4 py-2 text-sm font-semibold text-brand-deep hover:bg-white disabled:opacity-50"
+            >
+              {exporting ? 'Exporting…' : 'Export CSV'}
+            </button>
             {filtersActive ? (
               <button
                 type="button"
@@ -308,7 +388,13 @@ export default function Products() {
                 Clear Filters
               </button>
             ) : null}
+            </span>
           </div>
+          {brandOptionsError ? (
+            <p className="text-sm font-semibold text-accent-coral" role="alert">
+              {brandOptionsError}
+            </p>
+          ) : null}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <input
               type="search"
@@ -371,9 +457,9 @@ export default function Products() {
           </div>
         </div>
 
-        {loading ? (
+        {loading && products.length === 0 ? (
           <p className="py-8 text-center text-sm text-text-muted">Loading stock…</p>
-        ) : filtered.length === 0 ? (
+        ) : total === 0 ? (
           <div className="rounded-2xl border-2 border-dashed border-silver-muted bg-white/40 px-6 py-10 text-center">
             <p className="text-base font-medium text-ink-dark">No products found</p>
             <p className="mt-1 text-sm text-text-muted">
@@ -382,7 +468,8 @@ export default function Products() {
           </div>
         ) : (
           <>
-          <div className="overflow-x-auto">
+          <Pagination position="top" page={page} total={total} onPageChange={setPage} />
+          <div className={`overflow-x-auto ${loading ? 'opacity-60' : ''}`} aria-busy={loading}>
             <table className="min-w-full text-left text-sm">
               <thead className="border-b border-silver-muted/60 text-text-muted">
                 <tr>
@@ -399,7 +486,7 @@ export default function Products() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-silver-muted/40">
-                {paged.map((item) => (
+                {products.map((item) => (
                   <tr key={`${item.store_id}-${item.id}`} className="hover:bg-white/50 transition-colors">
                     <td className="py-3 pr-4 font-medium text-ink-dark">
                       {item.name}
@@ -429,7 +516,7 @@ export default function Products() {
               </tbody>
             </table>
           </div>
-          <Pagination page={safePage} total={filtered.length} onPageChange={setPage} />
+          <Pagination page={page} total={total} onPageChange={setPage} />
           </>
         )}
       </section>

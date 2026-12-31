@@ -173,6 +173,7 @@ class ProductTest extends TestCase
      */
     private function brand(Owner $owner, Store $store, string $name): array
     {
-        return ['owner_id' => $owner->id, 'store_id' => $store->id, 'name' => $name, 'status' => 'active'];
+        // Brands are owner-wide: no store_id.
+        return ['owner_id' => $owner->id, 'name' => $name, 'status' => 'active'];
     }
 }

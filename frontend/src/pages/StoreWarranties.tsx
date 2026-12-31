@@ -134,6 +134,7 @@ export default function StoreWarranties() {
           )}
         </div>
 
+        <Pagination position="top" page={safePage} total={filtered.length} onPageChange={setPage} />
         <div className="overflow-x-auto">
           <table className="min-w-full text-left text-sm">
             <thead className="border-b border-silver-muted/60 text-text-muted">

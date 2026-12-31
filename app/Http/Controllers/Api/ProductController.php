@@ -12,7 +12,10 @@ use App\Models\Owner;
 use App\Models\Product;
 use App\Models\Store;
 use App\Services\BarcodeResolver;
+use App\Support\ListPagination;
+use App\Support\ProductListQuery;
 use App\Tenancy\TenantContext;
+use App\Tenancy\TenantScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -25,24 +28,106 @@ final class ProductController extends Controller
     ) {
     }
 
+    /**
+     * Paginated stock list.
+     *
+     * Query: store_id (one store, or "all" for the owner across all
+     * their stores), page, per_page (default 25, max 100), search,
+     * brand / brand_id, category / category_id, supplier, sort
+     * (default|name-asc|name-desc|price-asc|price-desc), and
+     * include_filter_options=1 for the stock-list dropdown values.
+     *
+     * Response rows keep their previous shape; `meta` carries the
+     * filtered total and `meta.total_all` the unfiltered total in the
+     * same store scope. Callers that need a lookup list (invoice
+     * product search) pass search + a small per_page instead of
+     * loading every product.
+     */
     public function index(Request $request): JsonResponse
     {
         $this->authorize('viewAny', Product::class);
-        $store = $this->resolveOwnedStore($request);
-        TenantContext::set($store);
 
-        $supplier = trim((string) $request->query('supplier', ''));
+        $storeId = trim((string) $request->query('store_id', ''));
+        $user = $request->user();
 
-        $products = Product::query()
-            ->where('store_id', $store->id)
-            ->when($supplier !== '', fn ($q) => $q->where('supplier_name', $supplier))
-            ->with(['brand:id,name', 'category:id,name', 'store:id,name,slug', 'stockBalance', 'variants:id,product_id,name,sku,imei,serial', 'serializedUnits:id,product_id,imei,serial,status'])
-            ->orderBy('name')
+        if ($storeId === 'all') {
+            // Cross-store stock is owner (super admin) only; a manager
+            // is always locked to their own store below.
+            if (! $user instanceof Owner) {
+                abort(403);
+            }
+            TenantContext::clear();
+            $ownerId = $user->id;
+            $storeIds = Store::query()->where('owner_id', $ownerId)->pluck('id')->all();
+            $scope = static fn () => Product::query()
+                ->withoutGlobalScope(TenantScope::class)
+                ->where('owner_id', $ownerId)
+                ->whereIn('store_id', $storeIds);
+        } else {
+            $store = $this->resolveOwnedStore($request);
+            TenantContext::set($store);
+            $ownerId = $store->owner_id;
+            $scope = static fn () => Product::query()
+                ->withoutGlobalScope(TenantScope::class)
+                ->where('owner_id', $ownerId)
+                ->where('store_id', $store->id);
+        }
+
+        $page = ListPagination::page($request);
+        $perPage = ListPagination::perPage($request);
+
+        $filtered = ProductListQuery::apply($scope(), $request, $ownerId);
+        $total = (clone $filtered)->count();
+
+        $products = $filtered
+            ->with([
+                'brand' => static fn ($q) => $q->where('owner_id', $ownerId)->select(['id', 'name']),
+                'category' => static fn ($q) => $q->withoutGlobalScope(TenantScope::class)
+                    ->where('owner_id', $ownerId)->select(['id', 'name']),
+                'store:id,name,slug',
+                'stockBalance' => static fn ($q) => $q->withoutGlobalScope(TenantScope::class)
+                    ->where('owner_id', $ownerId),
+                'variants' => static fn ($q) => $q->withoutGlobalScope(TenantScope::class)
+                    ->where('owner_id', $ownerId)
+                    ->select(['id', 'product_id', 'name', 'sku', 'imei', 'serial']),
+                'serializedUnits' => static fn ($q) => $q->withoutGlobalScope(TenantScope::class)
+                    ->where('owner_id', $ownerId)
+                    ->select(['id', 'product_id', 'imei', 'serial', 'status']),
+            ])
+            ->forPage($page, $perPage)
             ->get()
             ->map(fn (Product $product): array => $this->serializeProduct($request, $product))
             ->values();
 
-        return response()->json(['data' => $products]);
+        $meta = ListPagination::meta($total, $page, $perPage, $products->count());
+        $meta['total_all'] = $scope()->count();
+
+        $payload = ['data' => $products, 'meta' => $meta];
+
+        if ($request->boolean('include_filter_options')) {
+            $payload['filter_options'] = [
+                'suppliers' => $scope()
+                    ->whereNotNull('supplier_name')
+                    ->where('supplier_name', '!=', '')
+                    ->distinct()
+                    ->orderBy('supplier_name')
+                    ->pluck('supplier_name')
+                    ->values(),
+                'has_no_brand' => $scope()->whereDoesntHave(
+                    'brand',
+                    static fn ($q) => $q->where('owner_id', $ownerId),
+                )->exists(),
+                'has_no_category' => $scope()->whereDoesntHave(
+                    'category',
+                    static fn ($q) => $q->withoutGlobalScope(TenantScope::class)->where('owner_id', $ownerId),
+                )->exists(),
+                'has_no_supplier' => $scope()->where(static function ($q): void {
+                    $q->whereNull('supplier_name')->orWhere('supplier_name', '');
+                })->exists(),
+            ];
+        }
+
+        return response()->json($payload);
     }
 
     public function store(Request $request): JsonResponse

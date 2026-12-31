@@ -72,16 +72,29 @@ export function setToken(token: string): void {
   localStorage.setItem(TOKEN_KEY, token)
 }
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers)
+export type ApiInit = RequestInit & {
+  // Background polling (notifications/branding/license): a 401 here
+  // must never delete the session or bounce to login — the poll may
+  // race a fresh login or another tab. Only foreground calls expire.
+  background?: boolean
+}
+
+export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
+  const { background, ...requestInit } = init
+  const headers = new Headers(requestInit.headers)
   headers.set('Accept', 'application/json')
-  if (init.body && !headers.has('Content-Type')) {
+  if (requestInit.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
-  const token = getToken()
+  // Login endpoints are public: never attach a stale token from a
+  // previous session to them, and never treat their 401 (invalid
+  // credentials) as a session expiry below.
+  const isLoginRequest =
+    path.endsWith('/auth/login') || path.endsWith('/auth/manager-login')
+  const token = isLoginRequest ? null : getToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
 
-  const response = await fetch(path, { ...init, headers })
+  const response = await fetch(path, { ...requestInit, headers })
   const data = (await response.json().catch(() => ({}))) as T & ApiError
 
   if (!response.ok) {
@@ -119,7 +132,22 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     // Only a true session expiry logs out. A 403 (authenticated but not
     // allowed, e.g. manager on an owner-only endpoint) must never redirect
     // to login; neither must any non-auth 401.
-    if (response.status === 401 && (!data.message || data.message === 'Unauthenticated.')) {
+    //
+    // The token check matters: a slow request sent with the previous
+    // (expired) token can land after a fresh login has already stored
+    // a new token — notification polling does exactly this, including
+    // from another tab sharing localStorage. That stale 401 must not
+    // delete the new session and bounce the user back to the login
+    // page, which is what forced a second login. Only expire the
+    // session when the token this request used is still current.
+    if (
+      response.status === 401 &&
+      !background &&
+      !isLoginRequest &&
+      token !== null &&
+      getToken() === token &&
+      (!data.message || data.message === 'Unauthenticated.')
+    ) {
       localStorage.removeItem(TOKEN_KEY)
       if (!window.location.pathname.endsWith('/login')) {
         const isManager = localStorage.getItem('laverkhata.role') === 'manager'

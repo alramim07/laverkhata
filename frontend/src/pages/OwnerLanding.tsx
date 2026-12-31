@@ -277,6 +277,8 @@ export default function OwnerLanding() {
               </p>
             </div>
           ) : (
+            <>
+            <Pagination position="top" page={safeStoresPage} total={summary.store_list.length} pageSize={PAGE_SIZE} onPageChange={setStoresPage} />
             <div className="overflow-x-auto">
               <table className="min-w-full text-left text-sm">
                 <thead className="text-text-muted">
@@ -343,6 +345,7 @@ export default function OwnerLanding() {
               </table>
               <Pagination page={safeStoresPage} total={summary.store_list.length} pageSize={PAGE_SIZE} onPageChange={setStoresPage} />
             </div>
+            </>
           )}
         </section>
         {summary.store_list.length > 0 ? (

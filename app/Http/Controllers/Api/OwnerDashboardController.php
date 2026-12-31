@@ -77,9 +77,10 @@ final class OwnerDashboardController extends Controller
             ->where('owner_id', $owner->id)
             ->sum('quantity_on_hand');
 
+        // Brands are owner-wide: one shared count for the owner
+        // (removed brands excluded by the soft-delete scope).
         $brands = Brand::query()
-            ->withoutGlobalScopes()
-            ->where('owner_id', $owner->id)
+            ->forOwner((string) $owner->id)
             ->count();
 
         $sales = (float) SaleInvoice::query()

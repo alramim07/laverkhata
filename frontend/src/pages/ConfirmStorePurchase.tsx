@@ -36,7 +36,7 @@ interface OwnerDistribution {
   created_at?: string
 }
 
-type MatchStatus = 'match' | 'unmatch' | 'no-owner-entry'
+type MatchStatus = 'match' | 'unmatch' | 'not-distributed'
 type StatusFilter = 'all' | MatchStatus
 
 function normalize(value?: string | null): string {
@@ -85,7 +85,7 @@ function comparePurchase(purchase: PendingPurchase, distributions: OwnerDistribu
   )
   if (matching.length === 0) {
     return {
-      status: 'no-owner-entry',
+      status: 'not-distributed',
       ownerItems: [],
       storeLineMatched: storeItems.map(() => false),
       ownerLineMatched: [],
@@ -137,7 +137,7 @@ function StatusBadge({ status }: { status: MatchStatus }) {
   }
   return (
     <span className="inline-flex rounded-full bg-slate-200 px-2.5 py-1 text-xs font-bold text-slate-600">
-      No Owner Entry
+      Not Distributed
     </span>
   )
 }
@@ -264,7 +264,7 @@ export default function ConfirmStorePurchase() {
     { key: 'all', label: 'All' },
     { key: 'match', label: 'Match' },
     { key: 'unmatch', label: 'Unmatch' },
-    { key: 'no-owner-entry', label: 'Not Distributed' },
+    { key: 'not-distributed', label: 'Not Distributed' },
   ]
 
   return (
@@ -310,6 +310,7 @@ export default function ConfirmStorePurchase() {
           <p className="py-6 text-center text-sm text-text-muted">Loading pending store purchases…</p>
         ) : (
           <>
+          <Pagination position="top" page={safePage} total={visibleRows.length} onPageChange={setPage} />
           <table className="min-w-full text-left text-sm">
             <thead className="border-b border-silver-muted/60 text-text-muted">
               <tr>
@@ -474,7 +475,7 @@ export default function ConfirmStorePurchase() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-silver-muted/40">
-                          {selectedComparison.status === 'no-owner-entry' ? (
+                          {selectedComparison.status === 'not-distributed' ? (
                             <tr>
                               <td colSpan={8} className="py-6 text-center text-text-muted">
                                 The owner has not distributed anything to this store from this invoice.

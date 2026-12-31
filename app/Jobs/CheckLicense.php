@@ -65,6 +65,13 @@ final class CheckLicense implements ShouldQueue
             return; // Local development / activation not configured.
         }
 
+        // Unexpired local license record decides; TMS is contacted
+        // again only after expiry (renewal pickup) or before
+        // activation. Branding sync still runs while waiting.
+        if ($this->action !== 'branding' && $license->localLicenseValid()) {
+            return;
+        }
+
         $owner = $this->ownerId !== null ? Owner::query()->find($this->ownerId) : null;
 
         $status = match ($this->action) {

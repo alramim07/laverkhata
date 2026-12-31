@@ -1,36 +1,38 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom'
 import AppShell from './components/AppShell'
 import StorePOSLayout from './components/StorePOSLayout'
 import { api } from './api/client'
 
-// Route-level code-splitting: each page downloads only when opened,
-// so heavy pages (e.g. dashboards with Recharts) stay out of the main bundle.
-const Login = lazy(() => import('./pages/Login'))
-const ManagerLogin = lazy(() => import('./pages/ManagerLogin'))
-const Credentials = lazy(() => import('./pages/Credentials'))
-const OwnerLanding = lazy(() => import('./pages/OwnerLanding'))
-const OwnerBrands = lazy(() => import('./pages/OwnerBrands'))
-const Products = lazy(() => import('./pages/Products'))
-const DeletedProducts = lazy(() => import('./pages/DeletedProducts'))
-const ReturnProducts = lazy(() => import('./pages/ReturnProducts'))
-const SellReport = lazy(() => import('./pages/SellReport'))
-const ExpenseReport = lazy(() => import('./pages/ExpenseReport'))
-const SupplierReport = lazy(() => import('./pages/SupplierReport'))
-const Settings = lazy(() => import('./pages/Settings'))
-const StoreDashboard = lazy(() => import('./pages/StoreDashboard'))
-const StoreContacts = lazy(() => import('./pages/StoreContacts'))
-const StoreCategories = lazy(() => import('./pages/StoreCategories'))
-const StoreBrands = lazy(() => import('./pages/StoreBrands'))
-const StoreWarranties = lazy(() => import('./pages/StoreWarranties'))
-const StorePurchases = lazy(() => import('./pages/StorePurchases'))
-const ConfirmStorePurchase = lazy(() => import('./pages/ConfirmStorePurchase'))
-const OwnerStockPurchase = lazy(() => import('./pages/OwnerStockPurchase'))
-const OwnerDistribute = lazy(() => import('./pages/OwnerDistribute'))
-const StorePayments = lazy(() => import('./pages/StorePayments'))
-const StoreInvoices = lazy(() => import('./pages/StoreInvoices'))
-const PublicInvoice = lazy(() => import('./pages/PublicInvoice'))
-const SubscriptionExpired = lazy(() => import('./pages/SubscriptionExpired'))
+// Eager loading (Ramim's decision): every page is imported directly,
+// so the whole POS loads in one bundle on first visit and page
+// navigation never waits on a chunk download.
+import Login from './pages/Login'
+import ManagerLogin from './pages/ManagerLogin'
+import Credentials from './pages/Credentials'
+import OwnerLanding from './pages/OwnerLanding'
+import OwnerBrands from './pages/OwnerBrands'
+import Products from './pages/Products'
+import DeletedProducts from './pages/DeletedProducts'
+import ReturnProducts from './pages/ReturnProducts'
+import SellReport from './pages/SellReport'
+import ExpenseReport from './pages/ExpenseReport'
+import SupplierReport from './pages/SupplierReport'
+import Accounting from './pages/Accounting'
+import Settings from './pages/Settings'
+import StoreDashboard from './pages/StoreDashboard'
+import StoreContacts from './pages/StoreContacts'
+import StoreCategories from './pages/StoreCategories'
+import StoreBrands from './pages/StoreBrands'
+import StoreWarranties from './pages/StoreWarranties'
+import StorePurchases from './pages/StorePurchases'
+import ConfirmStorePurchase from './pages/ConfirmStorePurchase'
+import OwnerStockPurchase from './pages/OwnerStockPurchase'
+import OwnerDistribute from './pages/OwnerDistribute'
+import StorePayments from './pages/StorePayments'
+import StoreInvoices from './pages/StoreInvoices'
+import PublicInvoice from './pages/PublicInvoice'
+import SubscriptionExpired from './pages/SubscriptionExpired'
 
 function PageFallback() {
   return (
@@ -63,7 +65,7 @@ function LicenseGuard({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!token || cached !== null) return
     let cancelled = false
-    api<{ blocked: boolean; activation_state?: string }>('/api/v1/license-status')
+    api<{ blocked: boolean; activation_state?: string }>('/api/v1/license-status', { background: true })
       .then((status) => {
         const next = {
           blocked: Boolean(status.blocked),
@@ -129,135 +131,140 @@ function StoreRoute({ children }: { children: React.ReactNode }) {
 export default function App() {
   return (
     <BrowserRouter>
-      <Suspense fallback={<PageFallback />}>
-        <Routes>
-          <Route path="/owner/login" element={<Login />} />
-          <Route path="/login" element={<Navigate to="/owner/login" replace />} />
-          <Route path="/manager/login" element={<ManagerLogin />} />
-          <Route path="/credentials" element={<LicenseGuard><Credentials /></LicenseGuard>} />
-          <Route path="/subscription-expired" element={<SubscriptionExpired />} />
-          <Route path="/waiting-activation" element={<SubscriptionExpired />} />
-          <Route path="/invoice/:token" element={<PublicInvoice />} />
-          {/* Public invoice by Receipt No, e.g. /INV-000001 (guarded in PublicInvoice) */}
-          <Route path="/:invoiceNumber" element={<PublicInvoice />} />
-          <Route path="/" element={
-            <PrivateRoute>
-              <OwnerLanding />
-            </PrivateRoute>
-          } />
-          <Route path="/products" element={
-            <PrivateRoute>
-              <Products />
-            </PrivateRoute>
-          } />
-          <Route path="/brands" element={
-            <PrivateRoute>
-              <OwnerBrands />
-            </PrivateRoute>
-          } />
-          <Route path="/deleted-products" element={
-            <PrivateRoute>
-              <DeletedProducts />
-            </PrivateRoute>
-          } />
-          <Route path="/return-products" element={
-            <PrivateRoute>
-              <ReturnProducts />
-            </PrivateRoute>
-          } />
-          <Route path="/stock-purchase" element={
-            <PrivateRoute>
-              <OwnerStockPurchase />
-            </PrivateRoute>
-          } />
-          <Route path="/distribute" element={
-            <PrivateRoute>
-              <OwnerDistribute />
-            </PrivateRoute>
-          } />
-          <Route path="/confirm-purchases" element={
-            <PrivateRoute>
-              <ConfirmStorePurchase />
-            </PrivateRoute>
-          } />
-          <Route path="/sell-report" element={
-            <PrivateRoute>
-              <SellReport />
-            </PrivateRoute>
-          } />
-          <Route path="/supplier-report" element={
-            <PrivateRoute>
-              <SupplierReport />
-            </PrivateRoute>
-          } />
-          <Route path="/settings" element={
-            <PrivateRoute>
-              <Settings />
-            </PrivateRoute>
-          } />
-          <Route path="/:storeSlug/dashboard" element={
-            <StoreRoute>
-              <StoreDashboard />
-            </StoreRoute>
-          } />
-          <Route path="/:storeSlug/contacts" element={
-            <StoreRoute>
-              <StoreContacts />
-            </StoreRoute>
-          } />
-          <Route path="/:storeSlug/products" element={
-            <StoreRoute>
-              <Products />
-            </StoreRoute>
-          } />
-          <Route path="/:storeSlug/categories" element={
-            <StoreRoute>
-              <StoreCategories />
-            </StoreRoute>
-          } />
-          <Route path="/:storeSlug/brands" element={
-            <StoreRoute>
-              <StoreBrands />
-            </StoreRoute>
-          } />
-          <Route path="/:storeSlug/warranties" element={
-            <StoreRoute>
-              <StoreWarranties />
-            </StoreRoute>
-          } />
-          <Route path="/:storeSlug/return-products" element={
-            <StoreRoute>
-              <ReturnProducts />
-            </StoreRoute>
-          } />
-          <Route path="/:storeSlug/sell-report" element={
-            <StoreRoute>
-              <SellReport />
-            </StoreRoute>
-          } />
-          <Route path="/:storeSlug/expenses" element={
-            <StoreRoute>
-              <ExpenseReport />
-            </StoreRoute>
-          } />
-          <Route path="/:storeSlug/purchases" element={
-            <StoreRoute>
-              <StorePurchases />
-            </StoreRoute>
-          } />
-          <Route path="/:storeSlug/payments" element={
-            <StoreRoute>
-              <StorePayments />
-            </StoreRoute>
-          } />
-          <Route path="/:storeSlug/invoices" element={
-            <StoreRoute>
-              <StoreInvoices />
-            </StoreRoute>
-          } />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </Suspense>
+      <Routes>
+        <Route path="/owner/login" element={<Login />} />
+        <Route path="/login" element={<Navigate to="/owner/login" replace />} />
+        <Route path="/manager/login" element={<ManagerLogin />} />
+        <Route path="/credentials" element={<LicenseGuard><Credentials /></LicenseGuard>} />
+        <Route path="/subscription-expired" element={<SubscriptionExpired />} />
+        <Route path="/waiting-activation" element={<SubscriptionExpired />} />
+        {/* Accounting is owner-only: PrivateRoute sends managers to
+            their own store, so they never reach this page. */}
+        <Route path="/accounting" element={
+          <PrivateRoute>
+            <Accounting />
+          </PrivateRoute>
+        } />
+        <Route path="/invoice/:token" element={<PublicInvoice />} />
+        {/* Public invoice by Receipt No, e.g. /INV-000001 (guarded in PublicInvoice) */}
+        <Route path="/:invoiceNumber" element={<PublicInvoice />} />
+        <Route path="/" element={
+          <PrivateRoute>
+            <OwnerLanding />
+          </PrivateRoute>
+        } />
+        <Route path="/products" element={
+          <PrivateRoute>
+            <Products />
+          </PrivateRoute>
+        } />
+        <Route path="/brands" element={
+          <PrivateRoute>
+            <OwnerBrands />
+          </PrivateRoute>
+        } />
+        <Route path="/deleted-products" element={
+          <PrivateRoute>
+            <DeletedProducts />
+          </PrivateRoute>
+        } />
+        <Route path="/return-products" element={
+          <PrivateRoute>
+            <ReturnProducts />
+          </PrivateRoute>
+        } />
+        <Route path="/stock-purchase" element={
+          <PrivateRoute>
+            <OwnerStockPurchase />
+          </PrivateRoute>
+        } />
+        <Route path="/distribute" element={
+          <PrivateRoute>
+            <OwnerDistribute />
+          </PrivateRoute>
+        } />
+        <Route path="/confirm-purchases" element={
+          <PrivateRoute>
+            <ConfirmStorePurchase />
+          </PrivateRoute>
+        } />
+        <Route path="/sell-report" element={
+          <PrivateRoute>
+            <SellReport />
+          </PrivateRoute>
+        } />
+        <Route path="/supplier-report" element={
+          <PrivateRoute>
+            <SupplierReport />
+          </PrivateRoute>
+        } />
+        <Route path="/settings" element={
+          <PrivateRoute>
+            <Settings />
+          </PrivateRoute>
+        } />
+        <Route path="/:storeSlug/dashboard" element={
+          <StoreRoute>
+            <StoreDashboard />
+          </StoreRoute>
+        } />
+        <Route path="/:storeSlug/contacts" element={
+          <StoreRoute>
+            <StoreContacts />
+          </StoreRoute>
+        } />
+        <Route path="/:storeSlug/products" element={
+          <StoreRoute>
+            <Products />
+          </StoreRoute>
+        } />
+        <Route path="/:storeSlug/categories" element={
+          <StoreRoute>
+            <StoreCategories />
+          </StoreRoute>
+        } />
+        <Route path="/:storeSlug/brands" element={
+          <StoreRoute>
+            <StoreBrands />
+          </StoreRoute>
+        } />
+        <Route path="/:storeSlug/warranties" element={
+          <StoreRoute>
+            <StoreWarranties />
+          </StoreRoute>
+        } />
+        <Route path="/:storeSlug/return-products" element={
+          <StoreRoute>
+            <ReturnProducts />
+          </StoreRoute>
+        } />
+        <Route path="/:storeSlug/sell-report" element={
+          <StoreRoute>
+            <SellReport />
+          </StoreRoute>
+        } />
+        <Route path="/:storeSlug/expenses" element={
+          <StoreRoute>
+            <ExpenseReport />
+          </StoreRoute>
+        } />
+        <Route path="/:storeSlug/purchases" element={
+          <StoreRoute>
+            <StorePurchases />
+          </StoreRoute>
+        } />
+        <Route path="/:storeSlug/payments" element={
+          <StoreRoute>
+            <StorePayments />
+          </StoreRoute>
+        } />
+        <Route path="/:storeSlug/invoices" element={
+          <StoreRoute>
+            <StoreInvoices />
+          </StoreRoute>
+        } />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
     </BrowserRouter>
   )
 }

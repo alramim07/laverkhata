@@ -9,6 +9,7 @@ use App\Domain\Purchase\PurchaseState;
 use App\Models\Owner;
 use App\Models\Purchase;
 use App\Models\Store;
+use App\Services\JournalService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 
@@ -17,6 +18,7 @@ final class ApprovePurchase
     public function __construct(
         private readonly AuditLogger $auditLogger,
         private readonly ReceivePurchaseStock $receivePurchaseStock,
+        private readonly JournalService $journal,
     ) {
     }
 
@@ -34,6 +36,15 @@ final class ApprovePurchase
             // Confirming puts the products into that store's stock list.
             $store = Store::query()->where('owner_id', $owner->id)->findOrFail($purchase->store_id);
             $received = $this->receivePurchaseStock->handle($owner, $store, $purchase);
+
+            // Journal, same transaction: a purchase matching an owner
+            // distribution posts nothing here (the distribution entry
+            // already moved inventory value); a direct store purchase
+            // posts Dr Inventory-Store / Cr Accounts Payable.
+            $this->journal->postStorePurchaseApproved($purchase, $store, [
+                'created_by' => (string) $owner->id,
+                'created_by_type' => 'owner',
+            ]);
 
             $this->auditLogger->record('purchase.approved', 'purchase', $purchase->id, ['status' => $before], [
                 'status' => $purchase->status,

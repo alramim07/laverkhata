@@ -24,6 +24,7 @@ class Customer extends TenantModel
         'address',
         'date_of_birth',
         'notes',
+        'opening_due',
         'status',
     ];
 

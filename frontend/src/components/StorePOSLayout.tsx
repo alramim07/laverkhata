@@ -2,15 +2,10 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import { api, resolveStoreId, type OwnerSummary } from '../api/client'
+import { CompanyLogo, HeaderLogoutButton, useCompanyBranding } from './CompanyBranding'
 
 interface StorePOSLayoutProps {
   children: ReactNode
-}
-
-interface StoredBranding {
-  ownerName?: string
-  storeName?: string
-  logoPreview?: string | null
 }
 
 interface StoreNotification {
@@ -20,15 +15,6 @@ interface StoreNotification {
   message?: string | null
   read_at?: string | null
   created_at?: string | null
-}
-
-function readBranding(): StoredBranding {
-  try {
-    const raw = localStorage.getItem('laverkhata.settings')
-    return raw ? (JSON.parse(raw) as StoredBranding) : {}
-  } catch {
-    return {}
-  }
 }
 
 const NAV_ICON_PATHS: Record<string, string> = {
@@ -62,6 +48,14 @@ function formatDate(date: Date) {
   return date.toLocaleDateString([], { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' })
 }
 
+const sidebarLabelClass = (expanded: boolean) =>
+  `whitespace-nowrap transition-[opacity,transform] duration-200 ease-out ${
+    expanded ? 'translate-x-0 opacity-100 delay-75' : 'pointer-events-none -translate-x-1 opacity-0'
+  }`
+
+const sidebarScrollClass =
+  'min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(22,137,216,0.35)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#1689D8]/30'
+
 export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
   const { storeSlug } = useParams<{ storeSlug: string }>()
   const location = useLocation()
@@ -74,14 +68,25 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
   const [notifications, setNotifications] = useState<StoreNotification[]>([])
   const [notifLoading, setNotifLoading] = useState(false)
   const [notifError, setNotifError] = useState(false)
+  const [markingAllRead, setMarkingAllRead] = useState(false)
   const unreadCount = notifications.filter((n) => !n.read_at).length
   const notifRef = useRef<HTMLDivElement>(null)
   // Cache the resolved store id per slug so polling does not re-resolve
   // (for the owner that would mean an extra summary request every 30s).
   const storeIdCacheRef = useRef<{ slug: string; id: string }>({ slug: '', id: '' })
   const notifRequestRef = useRef(0)
-  const [contactsOpen, setContactsOpen] = useState(true)
-  const [branding, setBranding] = useState<StoredBranding>(() => readBranding())
+  // Contacts submenu is collapsed by default; it only starts open
+  // when the current page is Contacts itself.
+  const [contactsOpen, setContactsOpen] = useState(isContactsPage)
+
+  // Arriving on the Contacts page (e.g. from a notification) opens
+  // the submenu so the active Customer List / Suppliers item shows.
+  // Leaving the page does not force it shut — the user's own toggle
+  // stays in control after that.
+  useEffect(() => {
+    if (isContactsPage) setContactsOpen(true)
+  }, [isContactsPage])
+  const branding = useCompanyBranding()
   // Real Store Name from the store record (e.g. "Main Store"), never the
   // slug ("mainstore"). Cached per slug to avoid a slug flash on load;
   // refreshed from the server below.
@@ -104,14 +109,7 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000)
-    const syncBranding = () => setBranding(readBranding())
-    window.addEventListener('laverkhata:settings-updated', syncBranding)
-    window.addEventListener('storage', syncBranding)
-    return () => {
-      window.clearInterval(timer)
-      window.removeEventListener('laverkhata:settings-updated', syncBranding)
-      window.removeEventListener('storage', syncBranding)
-    }
+    return () => window.clearInterval(timer)
   }, [])
 
   useEffect(() => {
@@ -161,6 +159,7 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
       if (!storeId) throw new Error('Store not found')
       const res = await api<{ data?: StoreNotification[] } | StoreNotification[]>(
         `/api/v1/notifications?store_id=${encodeURIComponent(storeId)}`,
+        { background: true },
       )
       if (requestId !== notifRequestRef.current) return
       const list = (Array.isArray(res) ? res : (res.data ?? [])).map((n) => ({
@@ -203,6 +202,21 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
     document.addEventListener('mousedown', onPointerDown)
     return () => document.removeEventListener('mousedown', onPointerDown)
   }, [notifOpen])
+
+  async function markAllNotificationsRead() {
+    if (unreadCount === 0 || markingAllRead) return
+    setMarkingAllRead(true)
+    const nowIso = new Date().toISOString()
+    setNotifications((prev) => prev.map((n) => (n.read_at ? n : { ...n, read_at: nowIso })))
+    try {
+      await api(`/api/v1/notifications/read-all${storeIdCacheRef.current.id ? `?store_id=${encodeURIComponent(storeIdCacheRef.current.id)}` : ''}`, { method: 'POST' })
+    } catch {
+      // Reconcile with the server if the bulk update failed.
+      void loadNotifications()
+    } finally {
+      setMarkingAllRead(false)
+    }
+  }
 
   async function openNotification(notification: StoreNotification) {
     if (!notification.read_at) {
@@ -286,32 +300,34 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
   ]
 
   const renderSidebar = (expanded: boolean) => (
-    <div className="flex h-full flex-col justify-between p-4">
-      <div>
-        <div className={expanded ? 'flex items-center gap-3 px-3 py-3 mb-5 rounded-2xl bg-white/60 border border-white/80 shadow-sm' : 'mx-auto mb-5 flex h-12 w-12 items-center justify-center overflow-hidden rounded-2xl bg-white/60 border border-white/80 shadow-sm'} title={branding.storeName?.trim() || storeSlug || 'Store'}>
-          {branding.logoPreview ? (
-            <img src={branding.logoPreview} alt={branding.storeName?.trim() || 'Company Logo'} className={expanded ? 'h-10 w-10 shrink-0 rounded-xl border border-white object-cover shadow-brand' : 'h-full w-full object-contain p-1'} />
-          ) : (
-            <div className={expanded ? 'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#1689D8] to-[#0B4F8A] text-white font-bold shadow-brand' : 'flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1689D8] to-[#0B4F8A] text-white font-bold'}>
-              {(storeSlug || 'S').slice(0, 2).toUpperCase()}
-            </div>
-          )}
-          {expanded ? (
-            <div className="min-w-0">
-              <p className="truncate text-base font-bold text-ink-dark capitalize">{branding.storeName?.trim() || storeSlug || 'Store'}</p>
-              <p className="text-[11px] font-medium text-brand-primary">Store POS</p>
-            </div>
-          ) : null}
+    // Fixed inner width: content never reflows while the aside width
+    // animates, the aside simply clips it. Header/footer stay put,
+    // only the nav between them scrolls.
+    <div className="flex h-full min-h-0 w-64 flex-col p-4">
+      <div
+        className={`mb-5 flex shrink-0 items-center gap-3 overflow-hidden rounded-2xl border border-white/80 bg-white/60 py-3 shadow-sm transition-[width,padding] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${expanded ? 'w-full px-3' : 'w-12 px-1'}`}
+        title={branding.companyName || storeName || storeSlug || 'Store'}
+      >
+        <CompanyLogo
+          branding={branding}
+          fallbackName={storeName || storeSlug}
+          className="h-10 w-10 shrink-0 rounded-xl border border-white shadow-brand text-sm"
+        />
+        <div className={`min-w-0 ${sidebarLabelClass(expanded)}`}>
+          <p className="whitespace-nowrap text-base font-bold text-ink-dark">{branding.companyName || storeName || storeSlug || 'Store'}</p>
+          <p className="whitespace-nowrap text-[11px] font-medium text-brand-primary">Store POS</p>
         </div>
+      </div>
 
-        <nav className="space-y-1.5" aria-label="Store POS Navigation">
+      <nav className={sidebarScrollClass} aria-label="Store POS Navigation">
+        <div className="space-y-1.5 pb-1">
           <NavLink
             to={`${base}/dashboard`}
             onClick={() => setMobileOpen(false)}
             title="Dashboard"
             className={({ isActive }) =>
               [
-                `flex items-center gap-3 rounded-xl py-2.5 text-base font-bold transition-all ${expanded ? 'px-3.5' : 'justify-center px-2'}`,
+                'flex items-center gap-3 overflow-hidden rounded-xl px-3.5 py-2.5 text-base font-bold transition-colors duration-200',
                 isActive
                   ? 'bg-gradient-to-r from-[#1689D8] to-[#52B6F2] text-white shadow-brand'
                   : 'text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep',
@@ -319,23 +335,23 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
             }
           >
             <NavIcon label="Dashboard" />
-            {expanded ? <span className="whitespace-nowrap">Dashboard</span> : null}
+            <span className={sidebarLabelClass(expanded)}>Dashboard</span>
           </NavLink>
 
           <div>
             <button
               type="button"
               onClick={() => setContactsOpen((o) => !o)}
+              aria-expanded={contactsOpen}
               title="Contacts"
-              className={`flex w-full items-center rounded-xl py-2.5 text-base font-bold text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep transition-all ${expanded ? 'justify-between px-3.5' : 'justify-center px-2'}`}
+              className="flex w-full items-center justify-between overflow-hidden rounded-xl px-3.5 py-2.5 text-base font-bold text-ink-dark/80 transition-colors duration-200 hover:bg-white/70 hover:text-brand-deep"
             >
               <span className="flex items-center gap-3">
                 <NavIcon label="Contacts" />
-                {expanded ? <span className="whitespace-nowrap">Contacts</span> : null}
+                <span className={sidebarLabelClass(expanded)}>Contacts</span>
               </span>
-              {expanded ? (
               <svg
-                className={`h-5 w-5 shrink-0 transition-transform ${contactsOpen ? 'rotate-180' : ''}`}
+                className={`h-5 w-5 shrink-0 transition-[transform,opacity] duration-200 ${contactsOpen ? 'rotate-180' : ''} ${expanded ? 'opacity-100' : 'opacity-0'}`}
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -343,15 +359,22 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
               >
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" />
               </svg>
-              ) : null}
             </button>
-            {expanded && contactsOpen ? (
+            {/* Always mounted so open/close animates height instead
+                of popping in and shifting the menu below it. */}
+            <div
+              aria-hidden={!contactsOpen}
+              className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                contactsOpen ? 'grid-rows-[1fr] opacity-100' : 'pointer-events-none grid-rows-[0fr] opacity-0'
+              }`}
+            >
+              <div className="min-h-0 overflow-hidden">
               <div className="ml-4 mt-1 space-y-1 border-l border-brand-primary/20 pl-2.5">
                 <NavLink
                   to={`${base}/contacts?tab=customers`}
                   onClick={() => setMobileOpen(false)}
                   className={[
-                    'block rounded-lg px-3 py-2 text-sm font-bold transition-all',
+                    'block whitespace-nowrap rounded-lg px-3 py-2 text-sm font-bold transition-colors duration-200',
                     isContactsPage && currentTab === 'customers'
                       ? 'bg-gradient-to-r from-[#1689D8] to-[#52B6F2] text-white shadow-brand'
                       : 'text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep',
@@ -361,9 +384,10 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
                 </NavLink>
                 <NavLink
                   to={`${base}/contacts?tab=suppliers`}
+                  tabIndex={contactsOpen ? undefined : -1}
                   onClick={() => setMobileOpen(false)}
                   className={[
-                    'block rounded-lg px-3 py-2 text-sm font-bold transition-all',
+                    'block whitespace-nowrap rounded-lg px-3 py-2 text-sm font-bold transition-colors duration-200',
                     isContactsPage && currentTab !== 'customers'
                       ? 'bg-gradient-to-r from-[#1689D8] to-[#52B6F2] text-white shadow-brand'
                       : 'text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep',
@@ -372,7 +396,8 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
                   Suppliers
                 </NavLink>
               </div>
-            ) : null}
+              </div>
+            </div>
           </div>
 
           {navItems.slice(2).map((item) => (
@@ -383,7 +408,7 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
               title={item.label}
               className={({ isActive }) =>
                 [
-                  `flex items-center gap-3 rounded-xl py-2.5 text-base font-bold transition-all ${expanded ? 'px-3.5' : 'justify-center px-2'}`,
+                  'flex items-center gap-3 overflow-hidden rounded-xl px-3.5 py-2.5 text-base font-bold transition-colors duration-200',
                   isActive
                     ? 'bg-gradient-to-r from-[#1689D8] to-[#52B6F2] text-white shadow-brand'
                     : 'text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep',
@@ -391,33 +416,33 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
               }
             >
               <NavIcon label={item.label} />
-              {expanded ? <span className="whitespace-nowrap">{item.label}</span> : null}
+              <span className={sidebarLabelClass(expanded)}>{item.label}</span>
             </NavLink>
           ))}
-        </nav>
-      </div>
+        </div>
+      </nav>
 
-      <div className="space-y-2 pt-4">
+      <div className="shrink-0 space-y-2 pt-4">
         {localStorage.getItem('laverkhata.role') !== 'manager' ? (
           <NavLink
             to="/"
             title="Owner Dashboard"
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/80 bg-white/70 px-3.5 py-2.5 text-sm font-bold text-brand-deep hover:bg-white transition"
+            className="flex w-full items-center gap-2 overflow-hidden rounded-xl border border-white/80 bg-white/70 px-3.5 py-2.5 text-sm font-bold text-brand-deep transition-colors duration-200 hover:bg-white"
           >
-            <span aria-hidden="true">←</span>
-            {expanded ? <span className="whitespace-nowrap">Owner Dashboard</span> : null}
+            <span aria-hidden="true" className="shrink-0">←</span>
+            <span className={sidebarLabelClass(expanded)}>Owner Dashboard</span>
           </NavLink>
         ) : null}
         <button
           type="button"
           onClick={handleLogout}
           title="Logout"
-          className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/70 bg-white/60 px-3.5 py-2.5 text-base font-bold text-accent-coral transition-all hover:bg-accent-coral hover:text-white"
+          className="flex w-full items-center gap-2 overflow-hidden rounded-xl border border-white/70 bg-white/60 px-3.5 py-2.5 text-base font-bold text-accent-coral transition-colors duration-200 hover:bg-accent-coral hover:text-white"
         >
           <svg className="h-5 w-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
           </svg>
-          {expanded ? <span>Logout</span> : null}
+          <span className={sidebarLabelClass(expanded)}>Logout</span>
         </button>
       </div>
     </div>
@@ -426,24 +451,31 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
   return (
     <div className="relative min-h-screen bg-gradient-to-br from-[#eaf4fc] via-[#f4f9ff] to-[#dcecfb] text-ink-dark">
       <div className="relative z-10 flex min-h-screen">
+        {/* Fixed to the viewport: page scroll never moves the sidebar.
+            Hover-expand overlays the content (no layout jump); the main
+            column margin below follows only the pinned collapsed state. */}
         <aside
           onMouseEnter={() => setSidebarHover(true)}
           onMouseLeave={() => setSidebarHover(false)}
-          className={`hidden lg:block shrink-0 overflow-hidden border-r border-white/70 bg-white/55 backdrop-blur-xl shadow-[0_8px_32px_rgba(22,137,216,0.08)] transition-all duration-300 ${sidebarExpanded ? 'w-64' : 'w-20'}`}
+          className={`fixed left-0 top-0 z-40 hidden h-dvh overflow-hidden border-r border-white/70 bg-white/55 backdrop-blur-xl shadow-[0_8px_32px_rgba(22,137,216,0.08)] transition-[width] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[width] lg:block ${sidebarExpanded ? 'w-64' : 'w-20'}`}
         >
-          <div className="sticky top-0 h-screen overflow-y-auto">{renderSidebar(sidebarExpanded)}</div>
+          <div className="h-full overflow-hidden">{renderSidebar(sidebarExpanded)}</div>
         </aside>
 
         {mobileOpen ? (
           <div className="fixed inset-0 z-50 flex lg:hidden">
             <div className="fixed inset-0 bg-ink-dark/30 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
-            <aside className="relative z-10 w-64 border-r border-white/70 bg-white/85 backdrop-blur-xl shadow-2xl">
+            <aside className="relative z-10 h-full w-64 overflow-hidden border-r border-white/70 bg-white/85 backdrop-blur-xl shadow-2xl">
               {renderSidebar(true)}
             </aside>
           </div>
         ) : null}
 
-        <div className="flex flex-1 flex-col min-w-0">
+        {/* Main column — left padding reserves the pinned sidebar width;
+            hover-expand floats over it instead of pushing content. */}
+        <div
+          className={`flex min-w-0 flex-1 flex-col transition-[padding] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${collapsed ? 'lg:pl-20' : 'lg:pl-64'}`}
+        >
           <header className="sticky top-0 z-30 border-b border-white/70 bg-white/55 backdrop-blur-xl px-4 sm:px-8 py-3.5">
             <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
               <div className="flex items-center gap-3">
@@ -472,7 +504,7 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
                 </div>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2 sm:gap-3">
                 <div className="relative" ref={notifRef}>
                   <button
                     type="button"
@@ -495,9 +527,19 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
                   </button>
                   {notifOpen ? (
                     <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-white/80 bg-white/95 backdrop-blur-xl p-4 shadow-xl z-50">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary mb-2">
-                        Notifications{unreadCount > 0 ? ` (${unreadCount} unread)` : ''}
-                      </p>
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">
+                          Notifications{unreadCount > 0 ? ` (${unreadCount} unread)` : ''}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => void markAllNotificationsRead()}
+                          disabled={unreadCount === 0 || markingAllRead}
+                          className="shrink-0 text-[11px] font-semibold text-brand-primary transition hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:no-underline"
+                        >
+                          {markingAllRead ? 'Marking…' : 'Mark all as read'}
+                        </button>
+                      </div>
                       {notifications.length === 0 ? (
                         <p className="text-xs text-text-muted">
                           {notifLoading
@@ -541,28 +583,19 @@ export default function StorePOSLayout({ children }: StorePOSLayoutProps) {
                   ) : null}
                 </div>
 
-                <div className="flex items-center gap-3 rounded-2xl border border-white/80 bg-white/65 px-4 py-2 shadow-sm">
+                <div className="hidden sm:flex items-center gap-3 rounded-2xl border border-white/80 bg-white/65 px-4 py-2 shadow-sm">
                   <div className="text-right">
                     <p className="text-sm font-bold tabular-nums text-ink-dark leading-tight">{formatTime(now)}</p>
                     <p className="text-[11px] font-medium text-text-muted leading-tight">{formatDate(now)}</p>
                   </div>
                 </div>
 
-                {branding.logoPreview ? (
-                  <img
-                    src={branding.logoPreview}
-                    alt={branding.storeName?.trim() || 'Company Logo'}
-                    title={branding.storeName?.trim() || 'Company Logo'}
-                    className="h-10 w-10 rounded-full border-2 border-white object-cover shadow-brand"
-                  />
-                ) : (
-                  <div
-                    className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-[#1689D8] to-[#0B4F8A] text-sm font-bold text-white shadow-brand"
-                    title={branding.storeName?.trim() || storeSlug || 'Store'}
-                  >
-                    {(storeSlug || 'S').slice(0, 2).toUpperCase()}
-                  </div>
-                )}
+                <CompanyLogo
+                  branding={branding}
+                  fallbackName={storeName || storeSlug}
+                  className="h-10 w-10 shrink-0 rounded-full border-2 border-white shadow-brand text-sm"
+                />
+                <HeaderLogoutButton onLogout={handleLogout} />
               </div>
             </div>
           </header>

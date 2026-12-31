@@ -2,6 +2,17 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, type OwnerSummary } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import Pagination, { PAGE_SIZE } from '../components/Pagination'
+import { GlassyDatePicker } from '../components/GlassyDatePicker'
+import {
+  DuePaymentModal,
+  PaymentAccountSelect,
+  dueAmountFromRecord,
+  paymentMethodName,
+  remainingDueFromResponse,
+  usePaymentAccounts,
+  type DuePaymentPayload,
+  type DuePaymentResponse,
+} from '../components/PaymentAccounts'
 
 interface PurchaseItemRow {
   id?: string
@@ -51,6 +62,9 @@ interface Supplier {
   mobile?: string
   alternate_number?: string
   address?: string
+  due_amount?: string | number
+  opening_due?: string | number
+  total_due?: string | number
 }
 
 interface StoreOption {
@@ -201,7 +215,7 @@ function BrandSearchSelect({
           {filtered.length === 0 ? (
             <li className="px-3 py-2 text-sm text-text-muted">
               {brands.length === 0
-                ? 'No brands yet. Add brands in a store first.'
+                ? 'No brands yet. Add a brand from the Brands page.'
                 : 'No brands match your search.'}
             </li>
           ) : (
@@ -246,6 +260,12 @@ export default function OwnerStockPurchase() {
   const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [invoiceAmount, setInvoiceAmount] = useState('')
   const [paidAmount, setPaidAmount] = useState('')
+  // Paid From: '' = Cash (default), otherwise a payment account id.
+  // Payment accounts are per store, so owner screens merge every store's
+  // accounts and label them with the store name.
+  const [paidFrom, setPaidFrom] = useState('')
+  const paymentAccounts = usePaymentAccounts('', stores)
+  const [paySupplier, setPaySupplier] = useState<Supplier | null>(null)
   const dueAmount = Math.max((Number(invoiceAmount) || 0) - (Number(paidAmount) || 0), 0)
   const [rows, setRows] = useState<DraftRow[]>([emptyRow()])
   const [saving, setSaving] = useState(false)
@@ -266,9 +286,16 @@ export default function OwnerStockPurchase() {
   const [inventoryPage, setInventoryPage] = useState(1)
   const [distributionsPage, setDistributionsPage] = useState(1)
   const [suppliersPage, setSuppliersPage] = useState(1)
+  const [inventorySearch, setInventorySearch] = useState('')
+  const [inventorySupplier, setInventorySupplier] = useState('')
+  const [inventorySort, setInventorySort] = useState('newest')
+  const [distributionSearch, setDistributionSearch] = useState('')
+  const [distributionStore, setDistributionStore] = useState('')
+  const [distributionSort, setDistributionSort] = useState('newest')
 
   useEscapeClose(addSupplierOpen, () => setAddSupplierOpen(false))
   useEscapeClose(removeSupplier !== null, () => setRemoveSupplier(null))
+  useEscapeClose(paySupplier !== null, () => setPaySupplier(null))
   useEscapeClose(viewPurchase !== null, () => setViewPurchase(null))
   useEscapeClose(deletePurchase !== null, () => setDeletePurchase(null))
   useEscapeClose(distributePurchase !== null, () => setDistributePurchase(null))
@@ -287,36 +314,26 @@ export default function OwnerStockPurchase() {
     setPurchases(unwrap(purRes))
     setDistributions(unwrap(distRes))
     setSuppliers(unwrap(supRes))
-    // Brands are per-store rows; the owner picks from the union across all
-    // of their stores, deduped by name (case-insensitive), keeping one
-    // representative id + name per brand.
-    let brandFailures = 0
-    const perStoreBrands = await Promise.all(
-      storeList.map(async (store) => {
-        try {
-          const res = await api<{ data?: BrandOption[] } | BrandOption[]>(
-            `/api/v1/brands?store_id=${encodeURIComponent(store.id)}`,
-          )
-          return unwrap(res)
-        } catch {
-          brandFailures += 1
-          return [] as BrandOption[]
-        }
-      }),
-    )
-    const brandByName = new Map<string, BrandOption>()
-    for (const option of perStoreBrands.flat()) {
-      const name = (option.name ?? '').trim()
-      if (!name) continue
-      const key = name.toLowerCase()
-      if (!brandByName.has(key)) brandByName.set(key, { id: String(option.id), name })
+    // Brands are owner-wide shared: one unscoped call loads the full list.
+    // A failure is shown, never swallowed as an empty dropdown.
+    try {
+      const res = await api<{ data?: BrandOption[] } | BrandOption[]>('/api/v1/brands')
+      const brandByName = new Map<string, BrandOption>()
+      for (const option of unwrap(res)) {
+        const name = (option.name ?? '').trim()
+        if (!name) continue
+        const key = name.toLowerCase()
+        if (!brandByName.has(key)) brandByName.set(key, { id: String(option.id), name })
+      }
+      setBrands([...brandByName.values()].sort((a, b) => a.name.localeCompare(b.name)))
+      setBrandsError(null)
+    } catch (err) {
+      setBrandsError(
+        err instanceof Error
+          ? `Could not load brands: ${err.message} Refresh to try again.`
+          : 'Could not load brands. Refresh to try again.',
+      )
     }
-    setBrands([...brandByName.values()].sort((a, b) => a.name.localeCompare(b.name)))
-    setBrandsError(
-      brandFailures > 0
-        ? 'Could not load brands from every store — the Brand list may be incomplete. Refresh to try again.'
-        : null,
-    )
     setLoading(false)
   }, [])
 
@@ -363,6 +380,11 @@ export default function OwnerStockPurchase() {
         method: 'POST',
         body: JSON.stringify({
           supplier_name: supplierName.trim() || undefined,
+          supplier_id:
+            suppliers.find((supplier) => supplier.name === supplierName.trim())?.id ??
+            undefined,
+          payment_account_id: paidFrom || null,
+          method: paymentMethodName(paymentAccounts.options, paidFrom),
           invoice_no: invoiceNo.trim(),
           invoice_date: invoiceDate,
           invoice_amount: Number(invoiceAmount) || 0,
@@ -387,6 +409,7 @@ export default function OwnerStockPurchase() {
       setInvoiceNo('')
       setInvoiceAmount('')
       setPaidAmount('')
+      setPaidFrom('')
       setRows([emptyRow()])
       await refresh()
       setTab('inventory')
@@ -467,6 +490,27 @@ export default function OwnerStockPurchase() {
     }
   }
 
+  // Live due only; null when the backend sends no live-due field
+  // (supplier list sends opening_due only, which is not current due).
+  function supplierDue(supplier: Supplier): number | null {
+    return dueAmountFromRecord(supplier)
+  }
+
+  async function handleSupplierPayment(payload: DuePaymentPayload) {
+    if (!paySupplier) return
+    const res = await api<DuePaymentResponse>(`/api/v1/suppliers/${paySupplier.id}/payment`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+    const remaining = remainingDueFromResponse(res)
+    setToast(
+      `Payment of ${payload.amount.toFixed(2)} sent to supplier ${paySupplier.name}.` +
+        (remaining !== null ? ` Remaining due: ${remaining.toFixed(2)}.` : ''),
+    )
+    setPaySupplier(null)
+    await refresh()
+  }
+
   async function saveSupplier(e: React.FormEvent) {
     e.preventDefault()
     if (!supplierForm.name.trim() || !supplierForm.mobile.trim()) {
@@ -519,10 +563,35 @@ export default function OwnerStockPurchase() {
     setSuppliersPage(1)
   }, [tab])
 
-  const safeInventoryPage = Math.min(inventoryPage, Math.max(1, Math.ceil(purchases.length / PAGE_SIZE)))
-  const pagedPurchases = purchases.slice((safeInventoryPage - 1) * PAGE_SIZE, safeInventoryPage * PAGE_SIZE)
-  const safeDistributionsPage = Math.min(distributionsPage, Math.max(1, Math.ceil(distributions.length / PAGE_SIZE)))
-  const pagedDistributions = distributions.slice((safeDistributionsPage - 1) * PAGE_SIZE, safeDistributionsPage * PAGE_SIZE)
+  const supplierFilterOptions = Array.from(new Set([...suppliers.map((s) => s.name), ...purchases.map((p) => p.supplier_name ?? '')].filter(Boolean))).sort((a, b) => a.localeCompare(b))
+  const filteredPurchases = purchases
+    .filter((p) => (p.invoice_no ?? '').toLowerCase().includes(inventorySearch.trim().toLowerCase()))
+    .filter((p) => !inventorySupplier || (p.supplier_name ?? '') === inventorySupplier)
+    .slice()
+    .sort((a, b) => {
+      if (inventorySort === 'supplier-asc') return (a.supplier_name ?? '').localeCompare(b.supplier_name ?? '')
+      if (inventorySort === 'supplier-desc') return (b.supplier_name ?? '').localeCompare(a.supplier_name ?? '')
+      const da = a.invoice_date || a.created_at || ''
+      const db = b.invoice_date || b.created_at || ''
+      return inventorySort === 'oldest' ? da.localeCompare(db) : db.localeCompare(da)
+    })
+  const safeInventoryPage = Math.min(inventoryPage, Math.max(1, Math.ceil(filteredPurchases.length / PAGE_SIZE)))
+  const pagedPurchases = filteredPurchases.slice((safeInventoryPage - 1) * PAGE_SIZE, safeInventoryPage * PAGE_SIZE)
+  const storeNameOf = (d: Distribution) => d.store_name || stores.find((s) => s.id === d.store_id)?.name || ''
+  const storeFilterOptions = Array.from(new Set([...stores.map((s) => s.name), ...distributions.map(storeNameOf)].filter(Boolean))).sort((a, b) => a.localeCompare(b))
+  const filteredDistributions = distributions
+    .filter((d) => (d.invoice_no ?? '').toLowerCase().includes(distributionSearch.trim().toLowerCase()))
+    .filter((d) => !distributionStore || storeNameOf(d) === distributionStore)
+    .slice()
+    .sort((a, b) => {
+      if (distributionSort === 'store-asc') return storeNameOf(a).localeCompare(storeNameOf(b))
+      if (distributionSort === 'store-desc') return storeNameOf(b).localeCompare(storeNameOf(a))
+      const da = a.created_at || ''
+      const db = b.created_at || ''
+      return distributionSort === 'oldest' ? da.localeCompare(db) : db.localeCompare(da)
+    })
+  const safeDistributionsPage = Math.min(distributionsPage, Math.max(1, Math.ceil(filteredDistributions.length / PAGE_SIZE)))
+  const pagedDistributions = filteredDistributions.slice((safeDistributionsPage - 1) * PAGE_SIZE, safeDistributionsPage * PAGE_SIZE)
   const safeSuppliersPage = Math.min(suppliersPage, Math.max(1, Math.ceil(suppliers.length / PAGE_SIZE)))
   const pagedSuppliers = suppliers.slice((safeSuppliersPage - 1) * PAGE_SIZE, safeSuppliersPage * PAGE_SIZE)
 
@@ -603,15 +672,16 @@ export default function OwnerStockPurchase() {
                 className={inputClass}
               />
             </label>
-            <label className="block">
+            <div className="block">
               <span className="mb-1 block text-xs font-bold text-text-muted">Invoice Date</span>
-              <input
-                type="date"
+              <GlassyDatePicker
                 value={invoiceDate}
-                onChange={(e) => setInvoiceDate(e.target.value)}
+                onChange={setInvoiceDate}
+                placeholder="Invoice Date"
                 className={inputClass}
+                allowClear
               />
-            </label>
+            </div>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-3">
@@ -627,6 +697,21 @@ export default function OwnerStockPurchase() {
               <span className="mb-1 block text-xs font-bold text-text-muted">Due Amount</span>
               <input type="text" readOnly value={dueAmount.toFixed(2)} className={`${inputClass} font-bold ${dueAmount > 0 ? 'text-accent-coral' : 'text-text-muted'}`} />
             </label>
+            <div className="block">
+              <span className="mb-1 block text-xs font-bold text-text-muted">Paid From</span>
+              <PaymentAccountSelect
+                value={paidFrom}
+                onChange={setPaidFrom}
+                options={paymentAccounts.options}
+                loading={paymentAccounts.loading}
+                cashLabel="Cash (default)"
+              />
+              {paymentAccounts.error ? (
+                <p className="mt-1 text-xs font-medium text-accent-coral">
+                  {paymentAccounts.error} Cash is still available.
+                </p>
+              ) : null}
+            </div>
           </div>
 
           <div className="space-y-3">
@@ -694,6 +779,31 @@ export default function OwnerStockPurchase() {
 
       {tab === 'inventory' ? (
         <section className={`${glassClass} overflow-x-auto`}>
+          <div className="mb-4 flex flex-wrap items-end gap-3">
+            <label className="block min-w-[220px] flex-1">
+              <span className="mb-1 block text-xs font-bold text-text-muted">Search by Invoice No</span>
+              <input type="text" value={inventorySearch} onChange={(e) => { setInventorySearch(e.target.value); setInventoryPage(1) }} placeholder="Search Invoice No" className={inputClass} />
+            </label>
+            <label className="block min-w-[200px]">
+              <span className="mb-1 block text-xs font-bold text-text-muted">Supplier</span>
+              <select value={inventorySupplier} onChange={(e) => { setInventorySupplier(e.target.value); setInventoryPage(1) }} className={inputClass}>
+                <option value="">All Suppliers</option>
+                {supplierFilterOptions.map((name) => (<option key={name} value={name}>{name}</option>))}
+              </select>
+            </label>
+            <label className="block min-w-[180px]">
+              <span className="mb-1 block text-xs font-bold text-text-muted">Sort</span>
+              <select value={inventorySort} onChange={(e) => { setInventorySort(e.target.value); setInventoryPage(1) }} className={inputClass}>
+                <option value="newest">Newest First</option>
+                <option value="oldest">Oldest First</option>
+                <option value="supplier-asc">Supplier A–Z</option>
+                <option value="supplier-desc">Supplier Z–A</option>
+              </select>
+            </label>
+            {(inventorySearch || inventorySupplier) ? (<button type="button" onClick={() => { setInventorySearch(''); setInventorySupplier(''); setInventoryPage(1) }} className="rounded-xl border border-brand-primary/40 bg-brand-primary/10 px-4 py-2.5 text-sm font-bold text-brand-deep hover:bg-brand-primary/20">Clear Filters</button>) : null}
+            <p className="pb-2.5 text-sm text-text-muted">Showing {filteredPurchases.length} of {purchases.length}</p>
+          </div>
+          <Pagination position="top" page={safeInventoryPage} total={filteredPurchases.length} onPageChange={setInventoryPage} />
           <table className="min-w-full text-left text-sm">
             <thead className="border-b border-silver-muted/60 text-text-muted">
               <tr>
@@ -711,8 +821,8 @@ export default function OwnerStockPurchase() {
               </tr>
             </thead>
             <tbody className="divide-y divide-silver-muted/40">
-              {purchases.length === 0 ? (
-                <tr><td colSpan={11} className="py-6 text-center text-text-muted">{loading ? 'Loading…' : 'No stock purchases yet. Add one from Add Stock Purchase.'}</td></tr>
+              {filteredPurchases.length === 0 ? (
+                <tr><td colSpan={11} className="py-6 text-center text-text-muted">{loading ? 'Loading…' : purchases.length === 0 ? 'No stock purchases yet. Add one from Add Stock Purchase.' : 'No invoices match your search or supplier filter.'}</td></tr>
               ) : (
                 pagedPurchases.map((p) => (
                   <tr key={p.id}>
@@ -738,12 +848,37 @@ export default function OwnerStockPurchase() {
               )}
             </tbody>
           </table>
-          <Pagination page={safeInventoryPage} total={purchases.length} onPageChange={setInventoryPage} />
+          <Pagination page={safeInventoryPage} total={filteredPurchases.length} onPageChange={setInventoryPage} />
         </section>
       ) : null}
 
       {tab === 'distributions' ? (
         <section className={`${glassClass} overflow-x-auto`}>
+          <div className="mb-4 flex flex-wrap items-end gap-3">
+            <label className="block min-w-[220px] flex-1">
+              <span className="mb-1 block text-xs font-bold text-text-muted">Search by Invoice No</span>
+              <input type="text" value={distributionSearch} onChange={(e) => { setDistributionSearch(e.target.value); setDistributionsPage(1) }} placeholder="Search Invoice No" className={inputClass} />
+            </label>
+            <label className="block min-w-[200px]">
+              <span className="mb-1 block text-xs font-bold text-text-muted">Store</span>
+              <select value={distributionStore} onChange={(e) => { setDistributionStore(e.target.value); setDistributionsPage(1) }} className={inputClass}>
+                <option value="">All Stores</option>
+                {storeFilterOptions.map((name) => (<option key={name} value={name}>{name}</option>))}
+              </select>
+            </label>
+            <label className="block min-w-[180px]">
+              <span className="mb-1 block text-xs font-bold text-text-muted">Sort</span>
+              <select value={distributionSort} onChange={(e) => { setDistributionSort(e.target.value); setDistributionsPage(1) }} className={inputClass}>
+                <option value="newest">Newest First</option>
+                <option value="oldest">Oldest First</option>
+                <option value="store-asc">Store A–Z</option>
+                <option value="store-desc">Store Z–A</option>
+              </select>
+            </label>
+            {(distributionSearch || distributionStore) ? (<button type="button" onClick={() => { setDistributionSearch(''); setDistributionStore(''); setDistributionsPage(1) }} className="rounded-xl border border-brand-primary/40 bg-brand-primary/10 px-4 py-2.5 text-sm font-bold text-brand-deep hover:bg-brand-primary/20">Clear Filters</button>) : null}
+            <p className="pb-2.5 text-sm text-text-muted">Showing {filteredDistributions.length} of {distributions.length}</p>
+          </div>
+          <Pagination position="top" page={safeDistributionsPage} total={filteredDistributions.length} onPageChange={setDistributionsPage} />
           <table className="min-w-full text-left text-sm">
             <thead className="border-b border-silver-muted/60 text-text-muted">
               <tr>
@@ -755,8 +890,8 @@ export default function OwnerStockPurchase() {
               </tr>
             </thead>
             <tbody className="divide-y divide-silver-muted/40">
-              {distributions.length === 0 ? (
-                <tr><td colSpan={5} className="py-6 text-center text-text-muted">{loading ? 'Loading…' : 'No distributions yet.'}</td></tr>
+              {filteredDistributions.length === 0 ? (
+                <tr><td colSpan={5} className="py-6 text-center text-text-muted">{loading ? 'Loading…' : distributions.length === 0 ? 'No distributions yet.' : 'No distributions match your search or store filter.'}</td></tr>
               ) : (
                 pagedDistributions.map((d) => (
                   <tr key={d.id}>
@@ -770,7 +905,7 @@ export default function OwnerStockPurchase() {
               )}
             </tbody>
           </table>
-          <Pagination page={safeDistributionsPage} total={distributions.length} onPageChange={setDistributionsPage} />
+          <Pagination page={safeDistributionsPage} total={filteredDistributions.length} onPageChange={setDistributionsPage} />
         </section>
       ) : null}
 
@@ -780,21 +915,26 @@ export default function OwnerStockPurchase() {
             <h2 className="text-lg font-semibold text-ink-dark">Supplier List</h2>
             <button type="button" onClick={() => setAddSupplierOpen(true)} className="rounded-xl bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-4 py-2 text-sm font-semibold text-white shadow-brand">+ Add Supplier</button>
           </div>
+          <Pagination position="top" page={safeSuppliersPage} total={suppliers.length} onPageChange={setSuppliersPage} />
           <div className="overflow-x-auto">
             <table className="min-w-full text-left text-sm">
               <thead className="border-b border-silver-muted/60 text-text-muted">
-                <tr><th className="pb-2 pr-4">Name</th><th className="pb-2 pr-4">Mobile</th><th className="pb-2 pr-4">Address</th><th className="pb-2 text-right">Action</th></tr>
+                <tr><th className="pb-2 pr-4">Name</th><th className="pb-2 pr-4">Mobile</th><th className="pb-2 pr-4">Address</th><th className="pb-2 pr-4">Due Amount</th><th className="pb-2 text-right">Action</th></tr>
               </thead>
               <tbody className="divide-y divide-silver-muted/40">
                 {suppliers.length === 0 ? (
-                  <tr><td colSpan={4} className="py-6 text-center text-text-muted">{loading ? 'Loading…' : 'No suppliers yet. Add one with "+ Add Supplier".'}</td></tr>
+                  <tr><td colSpan={5} className="py-6 text-center text-text-muted">{loading ? 'Loading…' : 'No suppliers yet. Add one with "+ Add Supplier".'}</td></tr>
                 ) : pagedSuppliers.map((s) => (
                   <tr key={s.id}>
                     <td className="py-2.5 pr-4 font-medium text-ink-dark">{s.prefix ? `${s.prefix} ` : ''}{s.name}</td>
                     <td className="py-2.5 pr-4">{s.mobile || '—'}</td>
                     <td className="py-2.5 pr-4">{s.address || s.alternate_number || '—'}</td>
+                    <td className={`py-2.5 pr-4 font-bold ${(supplierDue(s) ?? 0) > 0 ? 'text-accent-coral' : 'text-text-muted'}`}>{supplierDue(s)?.toFixed(2) ?? '—'}</td>
                     <td className="py-2.5 text-right">
-                      <button type="button" onClick={() => setRemoveSupplier(s)} className="rounded-lg bg-accent-coral/10 px-3 py-1 text-xs font-semibold text-accent-coral">Remove</button>
+                      <span className="flex justify-end gap-1.5">
+                        <button type="button" onClick={() => setPaySupplier(s)} className="rounded-lg bg-gradient-to-r from-[#1689D8] to-[#0B4F8A] px-3 py-1 text-xs font-semibold text-white shadow-brand">Pay Supplier</button>
+                        <button type="button" onClick={() => setRemoveSupplier(s)} className="rounded-lg bg-accent-coral/10 px-3 py-1 text-xs font-semibold text-accent-coral">Remove</button>
+                      </span>
                     </td>
                   </tr>
                 ))}
@@ -803,6 +943,19 @@ export default function OwnerStockPurchase() {
           </div>
           <Pagination page={safeSuppliersPage} total={suppliers.length} onPageChange={setSuppliersPage} />
         </section>
+      ) : null}
+
+      {paySupplier ? (
+        <DuePaymentModal
+          title="Pay Supplier"
+          subtitle={`Pay ${paySupplier.name}${paySupplier.mobile ? ` (${paySupplier.mobile})` : ''} against supplier due. A journal entry is posted automatically.`}
+          dueAmount={supplierDue(paySupplier)}
+          storeId=""
+          stores={stores}
+          submitLabel="Pay Supplier"
+          onClose={() => setPaySupplier(null)}
+          onSubmit={handleSupplierPayment}
+        />
       ) : null}
 
       {addSupplierOpen ? (

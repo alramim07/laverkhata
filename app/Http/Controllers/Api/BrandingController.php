@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Manager;
 use App\Models\Owner;
 use App\Services\LicenseService;
 use Illuminate\Http\JsonResponse;
@@ -18,10 +19,27 @@ final class BrandingController extends Controller
 
     public function show(Request $request): JsonResponse
     {
-        $owner = $request->user();
-        abort_unless($owner instanceof Owner, 403);
+        $user = $request->user();
 
-        return response()->json(['data' => $this->present($owner)]);
+        if ($user instanceof Owner) {
+            return response()->json(['data' => $this->present($user)]);
+        }
+
+        // Managers need the company name/logo for the sidebar and
+        // header, but not the owner's notification number or SMS
+        // settings. Updating branding stays owner-only.
+        if ($user instanceof Manager) {
+            $owner = $user->owner;
+            abort_unless($owner instanceof Owner, 403);
+            $branding = $this->present($owner);
+
+            return response()->json(['data' => [
+                'company_name' => $branding['company_name'],
+                'logo_url' => $branding['logo_url'],
+            ]]);
+        }
+
+        abort(403);
     }
 
     public function update(Request $request): JsonResponse

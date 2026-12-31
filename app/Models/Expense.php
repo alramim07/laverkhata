@@ -19,6 +19,7 @@ class Expense extends TenantModel
         'category',
         'cause',
         'amount',
+        'payment_account_id',
         'expense_date',
         'receipt_ref',
         'submitted_by',

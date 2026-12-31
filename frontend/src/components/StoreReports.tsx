@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import {
   Bar,
   BarChart,
+  Cell,
   CartesianGrid,
   ResponsiveContainer,
   Tooltip,
@@ -16,6 +17,33 @@ export interface StoreReportData {
   brand_sales_30_days?: Array<{ brand: string; total: number }>
   brand_sales_year?: Array<{ brand: string; total: number }>
   low_stock_alerts?: Array<{ id: string; name: string; sku?: string | null; stock: number }>
+}
+
+// One distinct, professional color per bar. Time charts cycle the
+// palette by position. Brand colors are assigned from the union of
+// both brand charts (first-appearance order), so every brand gets a
+// different color — no hash collisions — and the same brand keeps
+// the same color in both charts. Colors only repeat once there are
+// more brands than palette entries.
+const BAR_COLORS = [
+  '#1689D8', '#14B8A6', '#F59E0B', '#8B5CF6', '#EC4899', '#22C55E',
+  '#F97316', '#06B6D4', '#6366F1', '#84CC16', '#E11D48', '#0EA5E9',
+]
+
+function brandColorMap(
+  ...datasets: Array<Array<{ brand: string }> | undefined>
+): Record<string, string> {
+  const colors: Record<string, string> = {}
+  let next = 0
+  for (const dataset of datasets) {
+    for (const row of dataset ?? []) {
+      const brand = String(row.brand ?? '').trim()
+      if (!brand || brand in colors) continue
+      colors[brand] = BAR_COLORS[next % BAR_COLORS.length]
+      next += 1
+    }
+  }
+  return colors
 }
 
 function exportCsv(filename: string, headers: string[], rows: Array<Array<string | number>>) {
@@ -77,11 +105,13 @@ function ChartCard({
   data,
   dataKey,
   xKey,
+  brandColors,
 }: {
   title: string
   data: Array<Record<string, string | number>>
   dataKey: string
   xKey: string
+  brandColors?: Record<string, string>
 }) {
   const hasData = data.some((row) => Number(row[dataKey]) > 0)
   return (
@@ -98,8 +128,18 @@ function ChartCard({
               <CartesianGrid strokeDasharray="3 3" stroke="#C8D0D8" opacity={0.4} />
               <XAxis dataKey={xKey} tick={{ fontSize: 11, fill: '#64748B' }} />
               <YAxis tick={{ fontSize: 11, fill: '#64748B' }} />
-              <Tooltip />
-              <Bar dataKey={dataKey} fill="#1689D8" radius={[6, 6, 0, 0]} />
+              <Tooltip cursor={{ fill: 'rgba(22,137,216,0.08)' }} />
+              <Bar dataKey={dataKey} radius={[6, 6, 0, 0]}>
+                {data.map((row, index) => (
+                  <Cell
+                    key={`${String(row[xKey])}-${index}`}
+                    fill={
+                      brandColors?.[String(row[xKey] ?? '').trim()]
+                      ?? BAR_COLORS[index % BAR_COLORS.length]
+                    }
+                  />
+                ))}
+              </Bar>
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -146,14 +186,15 @@ export default function StoreReports({
   }, [storeId, providedData])
 
   const data = providedData ?? fetched
+  const brandColors = brandColorMap(data.brand_sales_30_days, data.brand_sales_year)
 
   return (
     <div className={`space-y-6 transition-opacity ${loading ? 'opacity-60' : ''}`}>
       <section className="grid gap-6 lg:grid-cols-2">
         <ChartCard title="Sales Last 30 Days" data={data.sales_last_30_days ?? []} dataKey="total" xKey="label" />
         <ChartCard title="Sales Current Financial Year" data={data.sales_current_year ?? []} dataKey="total" xKey="label" />
-        <ChartCard title="Last 30 Days Sales Graph (Brand)" data={data.brand_sales_30_days ?? []} dataKey="total" xKey="brand" />
-        <ChartCard title="Current Year Sales Chart (Brand)" data={data.brand_sales_year ?? []} dataKey="total" xKey="brand" />
+        <ChartCard title="Last 30 Days Sales Graph (Brand)" data={data.brand_sales_30_days ?? []} dataKey="total" xKey="brand" brandColors={brandColors} />
+        <ChartCard title="Current Year Sales Chart (Brand)" data={data.brand_sales_year ?? []} dataKey="total" xKey="brand" brandColors={brandColors} />
       </section>
 
       <section className="rounded-2xl border border-white/80 bg-white/65 backdrop-blur-xl p-6 shadow-[0_8px_32px_rgba(22,137,216,0.08)] space-y-4">

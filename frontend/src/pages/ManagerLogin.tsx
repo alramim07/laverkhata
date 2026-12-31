@@ -21,6 +21,9 @@ export default function ManagerLogin() {
         method: 'POST',
         body: JSON.stringify({ login: login.trim(), password }),
       })
+      if (typeof res.token !== 'string' || !res.token || !res.store_slug) {
+        throw new Error('Login response was corrupted. Please try again.')
+      }
       localStorage.setItem('laverkhata.token', res.token)
       localStorage.setItem('laverkhata.role', 'manager')
       localStorage.setItem('laverkhata.manager_store_id', res.store_id)

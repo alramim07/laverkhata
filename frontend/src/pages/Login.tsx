@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate, useLocation } from 'react-router-dom'
+import { Navigate, useNavigate, useLocation } from 'react-router-dom'
 import { api, setToken, getToken } from '../api/client'
 
 export default function Login() {
@@ -13,10 +13,11 @@ export default function Login() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
-  // If already authenticated as owner, redirect (a manager token must not bounce here)
+  // If already authenticated as owner, redirect (a manager token must
+  // not bounce here). Declarative Navigate, not navigate() during
+  // render, which React Router does not support.
   if (getToken() && localStorage.getItem('laverkhata.role') !== 'manager') {
-    navigate(from, { replace: true })
-    return null
+    return <Navigate to={from} replace />
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -29,6 +30,9 @@ export default function Login() {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       })
+      if (typeof res.token !== 'string' || !res.token) {
+        throw new Error('Login response was corrupted. Please try again.')
+      }
       setToken(res.token)
       // Clear any stale manager session state from this browser.
       localStorage.removeItem('laverkhata.role')

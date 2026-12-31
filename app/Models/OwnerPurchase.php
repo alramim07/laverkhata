@@ -14,7 +14,9 @@ class OwnerPurchase extends Model
 
     protected $fillable = [
         'owner_id',
+        'supplier_id',
         'supplier_name',
+        'payment_account_id',
         'invoice_no',
         'invoice_date',
         'invoice_amount',

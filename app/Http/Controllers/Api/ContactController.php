@@ -11,8 +11,11 @@ use App\Models\Manager;
 use App\Models\Owner;
 use App\Models\Store;
 use App\Models\Supplier;
+use App\Support\ListPagination;
 use App\Tenancy\TenantContext;
 use App\Tenancy\TenantScope;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -22,38 +25,176 @@ final class ContactController extends Controller
     {
     }
 
+    /**
+     * Paginated customer list with server-side aggregates.
+     *
+     * Query: store_id (required), page, per_page (default 25, max
+     * 100), search (name / mobile / alternate mobile / address /
+     * invoice number), mobile (exact, kept for lookup callers), sort
+     * (default|name-asc|name-desc|total-asc|total-desc), and all=1
+     * for the Print/PDF export, which returns every filtered customer
+     * with uncapped invoice numbers.
+     *
+     * Totals are aggregate subqueries, never loaded invoice rows:
+     * returned/void/cancelled invoices are excluded from quantity,
+     * total, paid/due, purchases_count and the latest product, but
+     * their numbers still appear in `invoices` (latest first, capped
+     * at 20 per customer in paginated mode; `invoices_count` carries
+     * the full count) so the invoice can still be opened.
+     */
     public function customers(Request $request): JsonResponse
     {
         $this->authorize('viewAny', Customer::class);
         $store = $this->resolveOwnedStore($request);
         TenantContext::set($store);
+        $ownerId = $store->owner_id;
+        $excludedStatuses = ['returned', 'void', 'voided', 'cancelled'];
+
+        $activeInvoices = static fn () => DB::table('sale_invoices')
+            ->whereColumn('sale_invoices.customer_id', 'customers.id')
+            ->where('sale_invoices.store_id', $store->id)
+            ->where('sale_invoices.owner_id', $ownerId)
+            ->whereNotIn('sale_invoices.status', $excludedStatuses);
 
         $query = Customer::query()
-            ->with(['invoices' => static function ($q): void {
-                $q->latest()->with(['items.product', 'payments']);
-            }])
-            ->orderBy('name');
+            ->withoutGlobalScope(TenantScope::class)
+            ->where('customers.store_id', $store->id)
+            ->where('customers.owner_id', $ownerId)
+            ->select('customers.*')
+            ->selectSub($activeInvoices()->selectRaw('count(*)'), 'agg_purchases_count')
+            ->selectSub(
+                DB::table('sale_invoices')
+                    ->whereColumn('sale_invoices.customer_id', 'customers.id')
+                    ->where('sale_invoices.store_id', $store->id)
+                    ->where('sale_invoices.owner_id', $ownerId)
+                    ->selectRaw('count(*)'),
+                'agg_invoices_count',
+            )
+            ->selectSub($activeInvoices()->selectRaw('coalesce(sum(sale_invoices.total_amount), 0)'), 'agg_total_amount')
+            ->selectSub(
+                DB::table('sale_items')
+                    ->join('sale_invoices', 'sale_invoices.id', '=', 'sale_items.sale_invoice_id')
+                    ->whereColumn('sale_invoices.customer_id', 'customers.id')
+                    ->where('sale_invoices.store_id', $store->id)
+                    ->where('sale_invoices.owner_id', $ownerId)
+                    ->whereNotIn('sale_invoices.status', $excludedStatuses)
+                    ->selectRaw('coalesce(sum(sale_items.quantity), 0)'),
+                'agg_quantity',
+            )
+            ->selectSub(
+                DB::table('sales_payments')
+                    ->join('sale_invoices', 'sale_invoices.id', '=', 'sales_payments.sale_invoice_id')
+                    ->whereColumn('sale_invoices.customer_id', 'customers.id')
+                    ->where('sale_invoices.store_id', $store->id)
+                    ->where('sale_invoices.owner_id', $ownerId)
+                    ->whereNotIn('sale_invoices.status', $excludedStatuses)
+                    ->selectRaw('coalesce(sum(sales_payments.amount), 0)'),
+                'agg_paid_amount',
+            )
+            ->selectSub(
+                Schema::hasTable('customer_payments')
+                    ? DB::table('customer_payments')
+                        ->whereColumn('customer_payments.customer_id', 'customers.id')
+                        ->where('customer_payments.owner_id', $ownerId)
+                        ->selectRaw('coalesce(sum(customer_payments.amount), 0)')
+                    : DB::raw('0'),
+                'agg_due_payments_amount',
+            )
+            ->selectSub(
+                DB::table('sale_items')
+                    ->join('products', 'products.id', '=', 'sale_items.product_id')
+                    ->whereNull('products.deleted_at')
+                    ->where('sale_items.sale_invoice_id', static function ($q) use ($store, $ownerId, $excludedStatuses): void {
+                        $q->select('id')
+                            ->from('sale_invoices')
+                            ->whereColumn('sale_invoices.customer_id', 'customers.id')
+                            ->where('sale_invoices.store_id', $store->id)
+                            ->where('sale_invoices.owner_id', $ownerId)
+                            ->whereNotIn('sale_invoices.status', $excludedStatuses)
+                            ->orderByDesc('sale_invoices.created_at')
+                            ->orderByDesc('sale_invoices.id')
+                            ->limit(1);
+                    })
+                    ->orderBy('sale_items.created_at')
+                    ->orderBy('sale_items.id')
+                    ->limit(1)
+                    ->select('products.name'),
+                'agg_latest_product_name',
+            );
+
         $mobile = trim((string) $request->query('mobile', ''));
         if ($mobile !== '') {
-            $query->where('mobile', $mobile);
+            $query->where('customers.mobile', $mobile);
         }
 
-        $customers = $query->get()->map(static function (Customer $customer): array {
-            // Returned/void/cancelled invoices never count in customer totals
-            // (same rule as Sell Report); their numbers still appear in the
-            // Invoice column below so the invoice can be opened.
-            $activeInvoices = $customer->invoices->reject(
-                static fn ($invoice): bool => in_array($invoice->status, ['returned', 'void', 'voided', 'cancelled'], true),
-            );
-            $latestInvoice = $activeInvoices->first();
-            $quantity = (int) $activeInvoices->sum(
-                static fn ($invoice): int => (int) $invoice->items->sum('quantity'),
-            );
-            $totalAmount = (float) $activeInvoices->sum('total_amount');
-            $paidAmount = (float) $activeInvoices->sum(
-                static fn ($invoice): float => (float) $invoice->payments->sum('amount'),
-            );
-            $dueAmount = max(0, $totalAmount - $paidAmount);
+        $search = ListPagination::searchTerm($request);
+        if ($search !== '') {
+            $pattern = ListPagination::likePattern($search);
+            $query->where(static function ($q) use ($pattern, $store, $ownerId): void {
+                $q->where('customers.name', 'like', $pattern)
+                    ->orWhere('customers.mobile', 'like', $pattern)
+                    ->orWhere('customers.alternate_mobile', 'like', $pattern)
+                    ->orWhere('customers.address', 'like', $pattern)
+                    ->orWhereExists(static function ($exists) use ($pattern, $store, $ownerId): void {
+                        $exists->select(DB::raw(1))
+                            ->from('sale_invoices')
+                            ->whereColumn('sale_invoices.customer_id', 'customers.id')
+                            ->where('sale_invoices.store_id', $store->id)
+                            ->where('sale_invoices.owner_id', $ownerId)
+                            ->where('sale_invoices.invoice_number', 'like', $pattern);
+                    });
+            });
+        }
+
+        $sorts = [
+            'default' => ['customers.name', 'asc'],
+            'name-asc' => ['customers.name', 'asc'],
+            'name' => ['customers.name', 'asc'],
+            'name-desc' => ['customers.name', 'desc'],
+            '-name' => ['customers.name', 'desc'],
+            'total-asc' => ['agg_total_amount', 'asc'],
+            'total-desc' => ['agg_total_amount', 'desc'],
+        ];
+        $sort = $sorts[trim((string) $request->query('sort', 'default'))] ?? $sorts['default'];
+        $query->orderBy($sort[0], $sort[1]);
+        if ($sort[0] !== 'customers.name') {
+            $query->orderBy('customers.name');
+        }
+        $query->orderBy('customers.id');
+
+        $exportAll = $request->boolean('all');
+        $total = (clone $query)->count();
+        $page = $exportAll ? 1 : ListPagination::page($request);
+        $perPage = $exportAll ? max(1, $total) : ListPagination::perPage($request);
+
+        $customers = ($exportAll ? $query->get() : $query->forPage($page, $perPage)->get());
+
+        // Invoice numbers for just this page (or the export set), one
+        // query, latest first. Paginated mode caps each customer at
+        // 20 numbers; the export keeps every number for printing.
+        $invoicesByCustomer = [];
+        if ($customers->isNotEmpty()) {
+            $invoiceRows = DB::table('sale_invoices')
+                ->where('store_id', $store->id)
+                ->where('owner_id', $ownerId)
+                ->whereIn('customer_id', $customers->pluck('id')->all())
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->get(['id', 'customer_id', 'invoice_number']);
+            foreach ($invoiceRows as $row) {
+                $invoicesByCustomer[$row->customer_id][] = [
+                    'id' => $row->id,
+                    'invoice_number' => $row->invoice_number,
+                ];
+            }
+        }
+
+        $data = $customers->map(static function (Customer $customer) use ($invoicesByCustomer, $exportAll): array {
+            $totalAmount = (float) ($customer->agg_total_amount ?? 0);
+            $paidAmount = (float) ($customer->agg_paid_amount ?? 0);
+            $duePaymentsAmount = (float) ($customer->agg_due_payments_amount ?? 0);
+            $openingDue = (float) ($customer->opening_due ?? 0);
+            $invoices = $invoicesByCustomer[$customer->id] ?? [];
 
             return [
                 'id' => $customer->id,
@@ -63,23 +204,24 @@ final class ContactController extends Controller
                 'alternate_mobile' => $customer->alternate_mobile,
                 'address' => $customer->address,
                 'status' => $customer->status,
-                'product_name' => $latestInvoice?->items->first()?->product?->name,
-                'quantity' => $quantity,
+                'product_name' => $customer->agg_latest_product_name,
+                'quantity' => (int) ($customer->agg_quantity ?? 0),
                 'total_amount' => number_format($totalAmount, 2, '.', ''),
-                'due_amount' => number_format($dueAmount, 2, '.', ''),
-                'purchases_count' => (int) $activeInvoices->count(), 
-                // All invoices for this customer in the current store scope,
-                // latest first (same eager-loaded, tenant-scoped collection
-                // the aggregates above use). Additive field: existing
-                // response keys are unchanged.
-                'invoices' => $customer->invoices->map(static fn ($invoice): array => [
-                    'id' => $invoice->id,
-                    'invoice_number' => $invoice->invoice_number,
-                ])->values()->all(),
+                'opening_due' => number_format($openingDue, 2, '.', ''),
+                'due_payments_amount' => number_format($duePaymentsAmount, 2, '.', ''),
+                // Live due: opening due + invoice totals - invoice
+                // payments - later due collections.
+                'due_amount' => number_format(max(0, $openingDue + $totalAmount - $paidAmount - $duePaymentsAmount), 2, '.', ''),
+                'purchases_count' => (int) ($customer->agg_purchases_count ?? 0),
+                'invoices' => $exportAll ? $invoices : array_slice($invoices, 0, 20),
+                'invoices_count' => (int) ($customer->agg_invoices_count ?? count($invoices)),
             ];
         })->values();
 
-        return response()->json(['data' => $customers]);
+        return response()->json([
+            'data' => $data,
+            'meta' => ListPagination::meta($total, $page, $perPage, $data->count()),
+        ]);
     }
 
     public function storeCustomer(Request $request): JsonResponse
@@ -93,6 +235,7 @@ final class ContactController extends Controller
             'address' => ['nullable', 'string'],
             'date_of_birth' => ['nullable', 'date'],
             'notes' => ['nullable', 'string'],
+            'opening_due' => ['nullable', 'numeric', 'min:0'],
         ]);
 
         $store = $this->resolveOwnedStore($request, $validated['store_id']);
@@ -127,6 +270,7 @@ final class ContactController extends Controller
             'store_id' => $customer->store_id,
             'name' => $customer->name,
             'mobile' => $customer->mobile,
+            'opening_due' => number_format((float) ($customer->opening_due ?? 0), 2, '.', ''),
         ]], 201);
     }
 

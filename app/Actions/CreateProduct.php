@@ -31,10 +31,11 @@ final class CreateProduct
 
         return DB::transaction(function () use ($owner, $store, $data): Product {
             $category = Category::query()->where('store_id', $store->id)->findOrFail($data['category_id']);
-            $brand = Brand::query()->where('store_id', $store->id)->findOrFail($data['brand_id']);
+            // Brands are owner-wide: the brand must belong to the product's
+            // owner, but it may have been created from any of their stores.
+            $brand = Brand::query()->forOwner((string) $owner->id)->findOrFail($data['brand_id']);
 
             $this->assertStoreMatch($category->store_id, $store->id);
-            $this->assertStoreMatch($brand->store_id, $store->id);
 
             $imei = $this->nullableString($data['imei'] ?? null);
             $serial = $this->nullableString($data['serial'] ?? null);

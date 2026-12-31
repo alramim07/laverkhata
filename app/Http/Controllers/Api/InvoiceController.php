@@ -19,6 +19,7 @@ use App\Models\StockBalance;
 use App\Models\SaleInvoice;
 use App\Models\SerializedUnit;
 use App\Models\Store;
+use App\Services\JournalService;
 use App\Services\SmsService;
 use App\Tenancy\TenantContext;
 use App\Tenancy\TenantScope;
@@ -35,6 +36,7 @@ final class InvoiceController extends Controller
         private readonly CreateInvoice $createInvoice,
         private readonly CreateContact $contacts,
         private readonly PostMovement $postMovement,
+        private readonly JournalService $journal,
     ) {
     }
 
@@ -112,6 +114,7 @@ final class InvoiceController extends Controller
             ])->values(),
             'payments' => $invoice->payments->map(static fn ($payment): array => [
                 'method' => $payment->method,
+                'payment_account_id' => $payment->payment_account_id ?? null,
                 'amount' => $payment->amount,
                 'created_at' => $payment->created_at,
             ])->values(),
@@ -143,6 +146,8 @@ final class InvoiceController extends Controller
             'payments' => ['required_without:payment_method', 'array', 'min:1', 'max:20'],
             'payments.*.method' => ['required_with:payments', 'string', 'max:50'],
             'payments.*.amount' => ['required_with:payments', 'numeric', 'min:0'],
+            'payments.*.payment_account_id' => ['nullable', 'string'],
+            'payment_account_id' => ['nullable', 'string'],
             'discount' => ['nullable', 'numeric', 'min:0'],
             'warranty_months' => ['nullable', 'integer', 'min:0', 'max:120'],
             'warranty_time' => ['nullable', 'integer', 'min:0', 'max:120'],
@@ -220,6 +225,7 @@ final class InvoiceController extends Controller
             $payments = [[
                 'method' => $validated['payment_method'],
                 'amount' => $validated['paid_amount'] ?? 0,
+                'payment_account_id' => $validated['payment_account_id'] ?? null,
             ]];
         }
 
@@ -263,6 +269,7 @@ final class InvoiceController extends Controller
                 VatMode::from($validated['vat_mode'] ?? 'exclusive'),
                 [
                     'actor_role' => $request->user() instanceof Owner ? 'owner' : 'manager',
+                    'actor_id' => (string) $request->user()->getAuthIdentifier(),
                     'allow_below_cost' => !($request->user() instanceof Owner), // managers can trigger owner approval
                     'warranty_months' => $validated['warranty_months'] ?? $validated['warranty_time'] ?? null,
                 ],
@@ -512,6 +519,15 @@ final class InvoiceController extends Controller
             $locked->status = 'returned';
             $locked->save();
 
+            // Return journal in the same transaction: refund the paid
+            // part, cancel the due part against AR, reverse VAT, and
+            // reverse COGS only when restocked (add_to_stock). Kept in
+            // Return Products = no COGS reversal.
+            $this->journal->postReturn($locked, $store, $returnAction === 'add_to_stock', [
+                'created_by' => null,
+                'created_by_type' => $deletedByRole,
+            ]);
+
             // Notify the owner (admin) about the return.
             $productNames = collect($created)->map(fn (ReturnProduct $r): string => $r->product_name.' x'.$r->quantity)->implode(', ');
             Notification::query()->create([
@@ -647,13 +663,32 @@ final class InvoiceController extends Controller
      */
     public function sellReport(Request $request): JsonResponse
     {
+        // Calendar filters (all optional; invalid values fail validation
+        // with 422 like the rest of the API):
+        //   daily:   daily_mode=date|month|year with date / year+month / year
+        //   monthly: year (default current year) + optional month 1-12
+        //   yearly:  optional year (absent = all years) + optional month
+        //            1-12 (that month's sales grouped by year)
         $validated = $request->validate([
             'period' => ['nullable', 'string', 'in:daily,monthly,yearly'],
             'store_id' => ['nullable', 'string'],
             'date' => ['nullable', 'date_format:Y-m-d'],
+            'daily_mode' => ['nullable', 'string', 'in:date,month,year'],
+            'year' => ['nullable', 'integer', 'min:2000', 'max:2100'],
+            'month' => ['nullable', 'integer', 'min:1', 'max:12'],
         ]);
         $period = $validated['period'] ?? 'daily';
-        $anchor = isset($validated['date']) ? Carbon::parse($validated['date']) : Carbon::today();
+        $today = Carbon::today();
+        $anchor = isset($validated['date']) ? Carbon::parse($validated['date']) : $today->copy();
+        $filterYear = isset($validated['year']) ? (int) $validated['year'] : null;
+        $filterMonth = isset($validated['month']) ? (int) $validated['month'] : null;
+        $dailyMode = $validated['daily_mode'] ?? 'month';
+        // Backwards compatibility: a bare ?date= on the daily tab (no
+        // daily_mode) keeps the old month-to-that-date behaviour. The
+        // frontend always sends daily_mode explicitly.
+        $legacyDailyAnchor = $period === 'daily'
+            && ! isset($validated['daily_mode'])
+            && isset($validated['date']);
         $user = $request->user();
 
         if ($user instanceof Owner) {
@@ -668,42 +703,131 @@ final class InvoiceController extends Controller
         }
         $storeIds = $stores->pluck('id')->all();
 
-        [$rangeStart, $rangeEnd] = match ($period) {
-            'daily' => [$anchor->copy()->startOfMonth(), $anchor->copy()->endOfDay()],
-            'monthly' => [$anchor->copy()->startOfYear(), $anchor->copy()->endOfYear()],
-            default => [null, null],
-        };
+        // Resolve the calendar filter into an invoice date range (or a
+        // month-of-year constraint for yearly+month across all years),
+        // the pre-filled zero buckets, and the effective filter echoed
+        // back to the frontend. Summary cards, payment breakdown and
+        // exports all derive from this same invoice set, so they always
+        // follow the filter exactly.
+        $rangeStart = null;
+        $rangeEnd = null;
+        $monthConstraint = null;
+        $buckets = [];
+        $effectiveYear = null;
+        $effectiveMonth = null;
+        $effectiveDate = null;
+
+        if ($period === 'daily' && $dailyMode === 'date') {
+            $day = isset($validated['date']) ? Carbon::parse($validated['date']) : $today->copy();
+            $rangeStart = $day->copy()->startOfDay();
+            $rangeEnd = $day->copy()->endOfDay();
+            $buckets[$day->format('Y-m-d')] = $day->format('Y-m-d');
+            $effectiveDate = $day->format('Y-m-d');
+            $effectiveYear = $day->year;
+            $effectiveMonth = $day->month;
+        } elseif ($period === 'daily' && $dailyMode === 'year') {
+            $effectiveYear = $filterYear ?? (isset($validated['date']) ? $anchor->year : $today->year);
+            $rangeStart = Carbon::create($effectiveYear, 1, 1)->startOfDay();
+            $rangeEnd = Carbon::create($effectiveYear, 12, 31)->endOfDay();
+            // Current year stops at today (no future zero days); past and
+            // future years show the whole year.
+            $bucketEnd = $effectiveYear === $today->year ? $today->copy() : $rangeEnd->copy()->startOfDay();
+            for ($d = $rangeStart->copy(); $d->lte($bucketEnd); $d->addDay()) {
+                $buckets[$d->format('Y-m-d')] = $d->format('Y-m-d');
+            }
+        } elseif ($period === 'daily') {
+            // Month mode (default): days of the chosen month. A bare
+            // legacy ?date= keeps month-to-that-date (see above).
+            $effectiveYear = $filterYear ?? $anchor->year;
+            $effectiveMonth = $filterMonth ?? $anchor->month;
+            if ($legacyDailyAnchor) {
+                $effectiveYear = $anchor->year;
+                $effectiveMonth = $anchor->month;
+                $rangeStart = $anchor->copy()->startOfMonth();
+                $rangeEnd = $anchor->copy()->endOfDay();
+                $bucketEnd = $anchor->copy();
+                $effectiveDate = $anchor->format('Y-m-d');
+            } else {
+                $monthStart = Carbon::create($effectiveYear, $effectiveMonth, 1);
+                $rangeStart = $monthStart->copy()->startOfMonth();
+                $rangeEnd = $monthStart->copy()->endOfMonth();
+                // Current month stops at today; other months are whole.
+                $bucketEnd = ($effectiveYear === $today->year && $effectiveMonth === $today->month)
+                    ? $today->copy()
+                    : $monthStart->copy()->endOfMonth()->startOfDay();
+            }
+            for ($d = $rangeStart->copy()->startOfDay(); $d->lte($bucketEnd); $d->addDay()) {
+                $buckets[$d->format('Y-m-d')] = $d->format('Y-m-d');
+            }
+        } elseif ($period === 'monthly') {
+            $effectiveYear = $filterYear ?? $anchor->year;
+            $effectiveMonth = $filterMonth;
+            if ($effectiveMonth !== null) {
+                $monthStart = Carbon::create($effectiveYear, $effectiveMonth, 1);
+                $rangeStart = $monthStart->copy()->startOfMonth();
+                $rangeEnd = $monthStart->copy()->endOfMonth();
+                $buckets[$monthStart->format('Y-m')] = $monthStart->format('F Y');
+            } else {
+                $rangeStart = Carbon::create($effectiveYear, 1, 1)->startOfDay();
+                $rangeEnd = Carbon::create($effectiveYear, 12, 31)->endOfDay();
+                for ($m = 1; $m <= 12; $m++) {
+                    $d = Carbon::create($effectiveYear, $m, 1);
+                    $buckets[$d->format('Y-m')] = $d->format('F Y');
+                }
+            }
+        } else {
+            // Yearly: optional year (absent = all years) and optional
+            // month. With a month, rows are that month's sales grouped
+            // by year (labelled e.g. "December 2026").
+            $effectiveYear = $filterYear;
+            $effectiveMonth = $filterMonth;
+            if ($effectiveYear !== null && $effectiveMonth !== null) {
+                $monthStart = Carbon::create($effectiveYear, $effectiveMonth, 1);
+                $rangeStart = $monthStart->copy()->startOfMonth();
+                $rangeEnd = $monthStart->copy()->endOfMonth();
+                $buckets[(string) $effectiveYear] = $monthStart->format('F Y');
+            } elseif ($effectiveYear !== null) {
+                $rangeStart = Carbon::create($effectiveYear, 1, 1)->startOfDay();
+                $rangeEnd = Carbon::create($effectiveYear, 12, 31)->endOfDay();
+                $buckets[(string) $effectiveYear] = (string) $effectiveYear;
+            } elseif ($effectiveMonth !== null) {
+                $monthConstraint = $effectiveMonth;
+            }
+        }
 
         $invoices = SaleInvoice::query()
             ->withoutGlobalScope(TenantScope::class)
             ->whereIn('store_id', $storeIds)
             ->whereNotIn('status', ['returned', 'void', 'voided', 'cancelled'])
             ->when($rangeStart !== null, fn ($q) => $q->whereBetween('created_at', [$rangeStart, $rangeEnd]))
+            ->when($monthConstraint !== null, fn ($q) => $q->whereMonth('created_at', $monthConstraint))
             ->withSum('payments', 'amount')
             ->with(['items', 'payments'])
             ->orderBy('created_at')
             ->get();
 
-        $bucketOf = static function (Carbon $date) use ($period): array {
+        // Years the year selects can offer: every year with a counted
+        // invoice in the selected store scope, plus the current year.
+        $availableYears = SaleInvoice::query()
+            ->withoutGlobalScope(TenantScope::class)
+            ->whereIn('store_id', $storeIds)
+            ->whereNotIn('status', ['returned', 'void', 'voided', 'cancelled'])
+            ->pluck('created_at')
+            ->map(fn ($createdAt): int => Carbon::parse($createdAt)->year)
+            ->push($today->year)
+            ->unique()
+            ->sortDesc()
+            ->values();
+
+        $bucketOf = static function (Carbon $date) use ($period, $effectiveMonth): array {
             return match ($period) {
                 'daily' => [$date->format('Y-m-d'), $date->format('Y-m-d')],
                 'monthly' => [$date->format('Y-m'), $date->format('F Y')],
-                default => [$date->format('Y'), $date->format('Y')],
+                default => $effectiveMonth !== null
+                    ? [$date->format('Y'), $date->format('F Y')]
+                    : [$date->format('Y'), $date->format('Y')],
             };
         };
-
-        // Pre-fill buckets so empty days/months still show as zero rows.
-        $buckets = [];
-        if ($period === 'daily') {
-            for ($d = $anchor->copy()->startOfMonth(); $d->lte($anchor); $d->addDay()) {
-                $buckets[$d->format('Y-m-d')] = $d->format('Y-m-d');
-            }
-        } elseif ($period === 'monthly') {
-            for ($m = 1; $m <= 12; $m++) {
-                $d = Carbon::create($anchor->year, $m, 1);
-                $buckets[$d->format('Y-m')] = $d->format('F Y');
-            }
-        }
 
         $rows = [];
         foreach ($stores as $store) {
@@ -767,8 +891,9 @@ final class InvoiceController extends Controller
             'total_discount' => $money($row['total_discount']),
         ];
 
+        // Newest period first (recent date on top); store name A-Z within a date.
         $sortedRows = collect($rows)->values()
-            ->sortBy([['bucket', 'asc'], ['store_name', 'asc']])
+            ->sortBy([['bucket', 'desc'], ['store_name', 'asc']])
             ->map($formatRow)->values();
 
         // Payment method breakdown, aggregated from the exact same invoice
@@ -818,6 +943,13 @@ final class InvoiceController extends Controller
         return response()->json(['data' => [
             'period' => $period,
             'date' => $anchor->format('Y-m-d'),
+            'filter' => [
+                'daily_mode' => $period === 'daily' ? $dailyMode : null,
+                'date' => $effectiveDate,
+                'year' => $effectiveYear,
+                'month' => $effectiveMonth,
+            ],
+            'available_years' => $availableYears,
             'store_id' => $stores->count() === 1 ? $stores->first()->id : null,
             'store_name' => $stores->count() === 1 ? $stores->first()->name : 'All Stores',
             'stores' => $stores->map(fn (Store $s): array => ['id' => $s->id, 'name' => $s->name])->values(),

@@ -2,10 +2,12 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\Api\AccountingController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BrandController;
 use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\CompatibilityController;
+use App\Http\Controllers\Api\DuePaymentController;
 use App\Http\Controllers\Api\ContactController;
 use App\Http\Controllers\Api\InvoiceController;
 use App\Http\Controllers\Api\InvoicePrintController;
@@ -87,9 +89,11 @@ Route::prefix('v1')->group(function (): void {
         Route::delete('categories/{category}', [CategoryController::class, 'destroy'])
             ->middleware('must.change.credentials');
 
-        // Brands are per store: owner (super admin) manages every store,
-        // a manager lists/adds/edits only their own store; only the
-        // owner may remove a brand (enforced in BrandPolicy/controller).
+        // Brands are owner-wide shared (like suppliers): owner (super
+        // admin) and store managers list/add/edit the owner's brands
+        // with no store_id needed (a legacy store_id is ignored); only
+        // the owner may remove a brand, and not while products use it
+        // (enforced in BrandPolicy/controller).
         Route::get('brands', [BrandController::class, 'index'])
             ->middleware('must.change.credentials');
         Route::post('brands', [BrandController::class, 'store'])
@@ -244,8 +248,10 @@ Route::prefix('v1')->group(function (): void {
         Route::put('sms-settings', [SmsSettingController::class, 'update'])
             ->middleware(['owner.only', 'must.change.credentials']);
 
+        // Read is owner + manager (manager gets company name/logo only,
+        // for the sidebar/header); update stays owner-only below.
         Route::get('branding', [BrandingController::class, 'show'])
-            ->middleware(['owner.only', 'must.change.credentials']);
+            ->middleware('must.change.credentials');
         Route::put('branding', [BrandingController::class, 'update'])
             ->middleware(['owner.only', 'must.change.credentials']);
 
@@ -264,10 +270,37 @@ Route::prefix('v1')->group(function (): void {
         // in the controller, so managers can read their own too.
         Route::get('notifications', [NotificationController::class, 'index'])
             ->middleware('must.change.credentials');
+        Route::post('notifications/read-all', [NotificationController::class, 'markAllAsRead'])
+            ->middleware('must.change.credentials');
         Route::post('notifications/{notification}/read', [NotificationController::class, 'markAsRead'])
             ->middleware('must.change.credentials');
 
         Route::post('uploads', [UploadController::class, 'store'])
             ->middleware(['must.change.credentials', 'rate.limit:upload']);
+
+        // Customer due collection: owner any of their stores, manager
+        // only their own store's customers (enforced in controller).
+        // Journal posts behind it; managers never see the ledger.
+        Route::post('customers/{id}/due-payment', [DuePaymentController::class, 'customerDuePayment'])
+            ->middleware('must.change.credentials');
+        // Supplier due payment: owner only.
+        Route::post('suppliers/{id}/payment', [DuePaymentController::class, 'supplierPayment'])
+            ->middleware(['owner.only', 'must.change.credentials']);
+
+        // Accounting (Journal Phase 1): owner-only, manager gets 403.
+        Route::prefix('accounting')->middleware(['owner.only', 'must.change.credentials'])->group(function (): void {
+            Route::get('accounts', [AccountingController::class, 'accounts']);
+            Route::post('accounts', [AccountingController::class, 'storeAccount']);
+            Route::patch('accounts/{id}', [AccountingController::class, 'updateAccount']);
+            Route::get('journal', [AccountingController::class, 'journal']);
+            Route::post('journal/manual', [AccountingController::class, 'manualEntry']);
+            Route::post('journal/{id}/reverse', [AccountingController::class, 'reverseEntry']);
+            Route::get('ledger', [AccountingController::class, 'ledger']);
+            Route::get('cash-book', [AccountingController::class, 'cashBook']);
+            Route::get('trial-balance', [AccountingController::class, 'trialBalance']);
+            Route::get('profit-loss', [AccountingController::class, 'profitLoss']);
+            Route::get('opening/suggest', [AccountingController::class, 'openingSuggest']);
+            Route::post('opening', [AccountingController::class, 'openingStore']);
+        });
     });
 });

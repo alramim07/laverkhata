@@ -1,16 +1,11 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { api, type OwnerSummary } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import { CompanyLogo, HeaderLogoutButton, useCompanyBranding } from './CompanyBranding'
 
 interface AppShellProps {
   children: ReactNode
-}
-
-interface StoredBranding {
-  ownerName?: string
-  storeName?: string
-  logoPreview?: string | null
 }
 
 interface OwnerNotification {
@@ -22,22 +17,6 @@ interface OwnerNotification {
   created_at?: string | null
   // Added on the client when merging the per-store responses.
   storeName?: string
-}
-
-function readBranding(): StoredBranding {
-  try {
-    const raw = localStorage.getItem('laverkhata.settings')
-    return raw ? (JSON.parse(raw) as StoredBranding) : {}
-  } catch {
-    return {}
-  }
-}
-
-function getInitials(name?: string) {
-  if (!name?.trim()) return 'OW'
-  const parts = name.trim().split(/\s+/)
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
 }
 
 function formatTime(date: Date) {
@@ -58,6 +37,14 @@ function formatDate(date: Date) {
   })
 }
 
+const sidebarLabelClass = (expanded: boolean) =>
+  `whitespace-nowrap transition-[opacity,transform] duration-200 ease-out ${
+    expanded ? 'translate-x-0 opacity-100 delay-75' : 'pointer-events-none -translate-x-1 opacity-0'
+  }`
+
+const sidebarScrollClass =
+  'min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(22,137,216,0.35)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#1689D8]/30'
+
 export default function AppShell({ children }: AppShellProps) {
   const navigate = useNavigate()
   const [now, setNow] = useState(() => new Date())
@@ -66,6 +53,8 @@ export default function AppShell({ children }: AppShellProps) {
   const [notifications, setNotifications] = useState<OwnerNotification[]>([])
   const [notifLoading, setNotifLoading] = useState(false)
   const [notifError, setNotifError] = useState(false)
+  const [markingAllRead, setMarkingAllRead] = useState(false)
+  const notifRef = useRef<HTMLDivElement>(null)
   const unreadCount = notifications.filter((n) => !n.read_at).length
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('laverkhata.sidebar.collapsed.v2') !== '0')
   const [sidebarHover, setSidebarHover] = useState(false)
@@ -77,19 +66,7 @@ export default function AppShell({ children }: AppShellProps) {
       return !value
     })
   }
-  const [branding, setBranding] = useState<StoredBranding>(() => readBranding())
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 1000)
-    const syncBranding = () => setBranding(readBranding())
-    window.addEventListener('laverkhata:settings-updated', syncBranding)
-    window.addEventListener('storage', syncBranding)
-    return () => {
-      window.clearInterval(timer)
-      window.removeEventListener('laverkhata:settings-updated', syncBranding)
-      window.removeEventListener('storage', syncBranding)
-    }
-  }, [])
+  const branding = useCompanyBranding()
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000)
@@ -103,12 +80,13 @@ export default function AppShell({ children }: AppShellProps) {
   const loadNotifications = useCallback(async () => {
     setNotifLoading(true)
     try {
-      const summary = await api<OwnerSummary>('/api/v1/owner/summary')
+      const summary = await api<OwnerSummary>('/api/v1/owner/summary', { background: true })
       const perStore = await Promise.all(
         (summary.store_list ?? []).map(async (store) => {
           try {
             const res = await api<{ data?: OwnerNotification[] } | OwnerNotification[]>(
               `/api/v1/notifications?store_id=${encodeURIComponent(store.id)}`,
+              { background: true },
             )
             const list = Array.isArray(res) ? res : (res.data ?? [])
             return list.map((n) => ({
@@ -144,6 +122,21 @@ export default function AppShell({ children }: AppShellProps) {
     }
   }, [loadNotifications])
 
+  async function markAllNotificationsRead() {
+    if (unreadCount === 0 || markingAllRead) return
+    setMarkingAllRead(true)
+    const nowIso = new Date().toISOString()
+    setNotifications((prev) => prev.map((n) => (n.read_at ? n : { ...n, read_at: nowIso })))
+    try {
+      await api('/api/v1/notifications/read-all', { method: 'POST' })
+    } catch {
+      // Reconcile with the server if the bulk update failed.
+      void loadNotifications()
+    } finally {
+      setMarkingAllRead(false)
+    }
+  }
+
   async function openNotification(notification: OwnerNotification) {
     if (!notification.read_at) {
       setNotifications((prev) =>
@@ -170,11 +163,28 @@ export default function AppShell({ children }: AppShellProps) {
     }
   }
 
+  // Close the notification dropdown on an outside click (Escape below).
+  useEffect(() => {
+    if (!notifOpen) return
+    const onPointerDown = (event: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
+        setNotifOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    return () => document.removeEventListener('mousedown', onPointerDown)
+  }, [notifOpen])
+
   useEscapeClose(mobileOpen, () => setMobileOpen(false))
   useEscapeClose(notifOpen, () => setNotifOpen(false))
 
   function handleLogout() {
+    // Clear every auth key, not just the token: a stale manager role
+    // left behind would bounce the next owner login to a store page.
     localStorage.removeItem('laverkhata.token')
+    localStorage.removeItem('laverkhata.role')
+    localStorage.removeItem('laverkhata.manager_store_id')
+    localStorage.removeItem('laverkhata.manager_store_slug')
     navigate('/owner/login', { replace: true })
   }
 
@@ -280,6 +290,17 @@ export default function AppShell({ children }: AppShellProps) {
       ),
     },
     {
+      to: '/accounting',
+      label: 'Journal & Accounts',
+      section: 'Accounting',
+      end: false,
+      icon: (
+        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 3v18m0 0l-4-4m4 4l4-4M5 7h4M5 12h4M5 17h4m6-10h4m-4 5h4m-4 5h4" />
+        </svg>
+      ),
+    },
+    {
       to: '/settings',
       label: 'Settings',
       end: false,
@@ -293,43 +314,46 @@ export default function AppShell({ children }: AppShellProps) {
   ]
 
   const renderSidebar = (expanded: boolean) => (
-    <div className="flex h-full flex-col justify-between p-4">
-      <div>
-        <div className={expanded ? 'flex items-center gap-3 px-3 py-3 mb-6 rounded-2xl bg-white/60 border border-white/80 shadow-sm' : 'mx-auto mb-6 flex h-12 w-12 items-center justify-center overflow-hidden rounded-2xl bg-white/60 border border-white/80 shadow-sm'} title={branding.storeName?.trim() || 'Laverkhata'}>
-          {branding.logoPreview ? (
-            <img
-              src={branding.logoPreview}
-              alt={branding.storeName || 'Shop Logo'}
-              className={expanded ? 'h-10 w-10 shrink-0 rounded-xl object-cover shadow-brand border border-white' : 'h-full w-full object-contain p-1'}
-            />
-          ) : (
-            <div className={expanded ? 'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#1689D8] to-[#0B4F8A] text-white shadow-brand' : 'flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1689D8] to-[#0B4F8A] text-white'}>
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-              </svg>
-            </div>
-          )}
-          {expanded ? (
-            <div className="min-w-0">
-              <p className="truncate text-base font-bold tracking-tight text-ink-dark">
-                {branding.storeName?.trim() || 'Laverkhata'}
-              </p>
-              <p className="text-[11px] font-medium text-brand-primary">Owner Portal</p>
-            </div>
-          ) : null}
+    // Fixed inner width: content never reflows while the aside width
+    // animates, the aside simply clips it. Header/footer stay put,
+    // only the nav between them scrolls.
+    <div className="flex h-full min-h-0 w-72 flex-col p-4">
+      <div
+        className={`mb-6 flex shrink-0 items-center gap-3 overflow-hidden rounded-2xl border border-white/80 bg-white/60 py-3 shadow-sm transition-[width,padding] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${expanded ? 'w-full px-3' : 'w-12 px-1'}`}
+        title={branding.companyName || 'Laverkhata'}
+      >
+        <CompanyLogo
+          branding={branding}
+          fallbackName="Laverkhata"
+          className="h-10 w-10 shrink-0 rounded-xl border border-white shadow-brand text-sm"
+        />
+        <div className={`min-w-0 ${sidebarLabelClass(expanded)}`}>
+          <p className="whitespace-nowrap text-base font-bold tracking-tight text-ink-dark">
+            {branding.companyName || 'Laverkhata'}
+          </p>
+          <p className="whitespace-nowrap text-[11px] font-medium text-brand-primary">Owner Portal</p>
         </div>
+      </div>
 
-        <nav className="space-y-1.5" aria-label="Sidebar Navigation">
+      <nav className={sidebarScrollClass} aria-label="Sidebar Navigation">
+        <div className="space-y-1.5 pb-1">
           {navItems.map((item) => (
+            <div key={item.to}>
+              {'section' in item && item.section ? (
+                <p
+                  className={`px-3.5 pb-1 pt-4 text-[11px] font-bold uppercase tracking-wider text-brand-primary ${sidebarLabelClass(expanded)}`}
+                >
+                  {item.section}
+                </p>
+              ) : null}
             <NavLink
-              key={item.to}
               to={item.to}
               end={item.end}
               onClick={() => setMobileOpen(false)}
               title={item.label}
               className={({ isActive }) =>
                 [
-                  `flex items-center gap-3 rounded-xl py-2.5 text-base font-bold transition-all ${expanded ? 'px-3.5' : 'justify-center px-2'}`, 
+                  'flex items-center gap-3 overflow-hidden rounded-xl px-3.5 py-2.5 text-base font-bold transition-colors duration-200',
                   isActive
                     ? 'bg-gradient-to-r from-[#1689D8] to-[#52B6F2] text-white shadow-brand'
                     : 'text-ink-dark/80 hover:bg-white/70 hover:text-brand-deep',
@@ -337,22 +361,23 @@ export default function AppShell({ children }: AppShellProps) {
               }
             >
               <span className="shrink-0">{item.icon}</span>
-              {expanded ? <span className="whitespace-nowrap">{item.label}</span> : null}
+              <span className={sidebarLabelClass(expanded)}>{item.label}</span>
             </NavLink>
+            </div>
           ))}
-        </nav>
-      </div>
+        </div>
+      </nav>
 
       <button
         type="button"
         onClick={handleLogout}
         title="Logout"
-        className={`flex w-full items-center gap-3 rounded-xl border border-white/70 bg-white/60 py-2.5 text-sm font-semibold text-accent-coral transition-all hover:bg-accent-coral hover:text-white ${expanded ? 'px-3.5' : 'justify-center px-2'}`}
+        className="mt-4 flex w-full shrink-0 items-center gap-3 overflow-hidden rounded-xl border border-white/70 bg-white/60 px-3.5 py-2.5 text-sm font-semibold text-accent-coral transition-colors duration-200 hover:bg-accent-coral hover:text-white"
       >
         <svg className="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
         </svg>
-        {expanded ? <span>Logout</span> : null}
+        <span className={sidebarLabelClass(expanded)}>Logout</span>
       </button>
     </div>
   )
@@ -368,12 +393,15 @@ export default function AppShell({ children }: AppShellProps) {
 
       <div className="relative z-10 flex min-h-screen">
         {/* Desktop Sidebar */}
+        {/* Fixed to the viewport: page scroll never moves the sidebar.
+            Hover-expand overlays the content (no layout jump); the main
+            column margin below follows only the pinned collapsed state. */}
         <aside
           onMouseEnter={() => setSidebarHover(true)}
           onMouseLeave={() => setSidebarHover(false)}
-          className={`hidden lg:block shrink-0 overflow-hidden border-r border-white/70 bg-white/55 backdrop-blur-xl shadow-[0_8px_32px_rgba(22,137,216,0.08)] transition-all duration-300 ${sidebarExpanded ? 'w-64' : 'w-20'}`}
+          className={`fixed left-0 top-0 z-40 hidden h-dvh overflow-hidden border-r border-white/70 bg-white/55 backdrop-blur-xl shadow-[0_8px_32px_rgba(22,137,216,0.08)] transition-[width] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[width] lg:block ${sidebarExpanded ? 'w-72' : 'w-20'}`}
         >
-          <div className="sticky top-0 h-screen">{renderSidebar(sidebarExpanded)}</div>
+          <div className="h-full overflow-hidden">{renderSidebar(sidebarExpanded)}</div>
         </aside>
 
         {/* Mobile Sidebar Drawer */}
@@ -383,14 +411,17 @@ export default function AppShell({ children }: AppShellProps) {
               className="fixed inset-0 bg-ink-dark/30 backdrop-blur-sm"
               onClick={() => setMobileOpen(false)}
             />
-            <aside className="relative z-10 w-64 border-r border-white/70 bg-white/85 backdrop-blur-xl shadow-2xl">
+            <aside className="relative z-10 h-full w-72 max-w-[85vw] overflow-hidden border-r border-white/70 bg-white/85 backdrop-blur-xl shadow-2xl">
               {renderSidebar(true)}
             </aside>
           </div>
         ) : null}
 
-        {/* Main Column */}
-        <div className="flex flex-1 flex-col min-w-0">
+        {/* Main Column — left padding reserves the pinned sidebar width;
+            hover-expand floats over it instead of pushing content. */}
+        <div
+          className={`flex min-w-0 flex-1 flex-col transition-[padding] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${collapsed ? 'lg:pl-20' : 'lg:pl-72'}`}
+        >
           {/* Top Header */}
           <header className="sticky top-0 z-30 border-b border-white/70 bg-white/55 backdrop-blur-xl px-4 sm:px-8 py-3.5 shadow-[0_4px_20px_rgba(22,137,216,0.06)]">
             <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
@@ -424,9 +455,9 @@ export default function AppShell({ children }: AppShellProps) {
                 </div>
               </div>
 
-              <div className="flex items-center gap-4">
+              <div className="flex items-center gap-2 sm:gap-4">
                 {/* Notification Bell */}
-                <div className="relative">
+                <div className="relative" ref={notifRef}>
                   <button
                     type="button"
                     onClick={() => {
@@ -435,6 +466,7 @@ export default function AppShell({ children }: AppShellProps) {
                     }}
                     className="relative flex h-10 w-10 items-center justify-center rounded-full border border-white/80 bg-white/70 text-brand-deep shadow-sm hover:bg-white transition"
                     aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+                    aria-expanded={notifOpen}
                   >
                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
@@ -447,9 +479,19 @@ export default function AppShell({ children }: AppShellProps) {
                   </button>
                   {notifOpen ? (
                     <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-white/80 bg-white/95 backdrop-blur-xl p-4 shadow-xl z-50">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary mb-2">
-                        Notifications{unreadCount > 0 ? ` (${unreadCount} unread)` : ''}
-                      </p>
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-brand-primary">
+                          Notifications{unreadCount > 0 ? ` (${unreadCount} unread)` : ''}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => void markAllNotificationsRead()}
+                          disabled={unreadCount === 0 || markingAllRead}
+                          className="shrink-0 text-[11px] font-semibold text-brand-primary transition hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:no-underline"
+                        >
+                          {markingAllRead ? 'Marking…' : 'Mark all as read'}
+                        </button>
+                      </div>
                       {notifications.length === 0 ? (
                         <p className="text-xs text-text-muted">
                           {notifLoading
@@ -494,7 +536,7 @@ export default function AppShell({ children }: AppShellProps) {
                 </div>
 
                 {/* Date & Time Pill */}
-                <div className="flex items-center gap-3 rounded-2xl border border-white/80 bg-white/65 px-4 py-2 shadow-sm backdrop-blur-md">
+                <div className="hidden sm:flex items-center gap-3 rounded-2xl border border-white/80 bg-white/65 px-4 py-2 shadow-sm backdrop-blur-md">
                   <div className="text-right">
                     <p className="text-sm font-bold tabular-nums text-ink-dark leading-tight">
                       {formatTime(now)}
@@ -506,21 +548,12 @@ export default function AppShell({ children }: AppShellProps) {
                 </div>
 
                 {/* Company Logo Circle */}
-                {branding.logoPreview ? (
-                  <img
-                    src={branding.logoPreview}
-                    alt={branding.storeName?.trim() || 'Company Logo'}
-                    title={branding.storeName?.trim() || 'Company Logo'}
-                    className="h-10 w-10 rounded-full border-2 border-white object-cover shadow-brand"
-                  />
-                ) : (
-                  <div
-                    className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-[#1689D8] to-[#0B4F8A] text-sm font-bold text-white shadow-brand"
-                    title={branding.ownerName?.trim() || 'Owner Profile'}
-                  >
-                    {getInitials(branding.ownerName)}
-                  </div>
-                )}
+                <CompanyLogo
+                  branding={branding}
+                  fallbackName="Laverkhata"
+                  className="h-10 w-10 shrink-0 rounded-full border-2 border-white shadow-brand text-sm"
+                />
+                <HeaderLogoutButton onLogout={handleLogout} />
               </div>
             </div>
           </header>

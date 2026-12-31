@@ -54,4 +54,10 @@ class Owner extends Model implements AuthenticatableContract, AuthorizableContra
     {
         return $this->hasMany(Store::class);
     }
+
+    /** Brands are shared owner-wide across all of the owner's stores. */
+    public function brands(): HasMany
+    {
+        return $this->hasMany(Brand::class);
+    }
 }

@@ -14,7 +14,6 @@ use App\Models\Purchase;
 use App\Models\SerializedUnit;
 use App\Models\StockLedger;
 use App\Models\Store;
-use App\Tenancy\TenantScope;
 
 /**
  * Turns a confirmed purchase's items into real products + stock for that
@@ -70,7 +69,7 @@ final class ReceivePurchaseStock
             $supplierName = trim((string) ($item['supplierName'] ?? $purchase->supplier_name ?? ''));
             $cost = $this->money($item['cost'] ?? $item['purchase_price'] ?? 0);
             $sale = $this->money($item['sale'] ?? $item['sale_price'] ?? 0);
-            $brandId = $this->resolveBrandId($owner, $store, $item, $distributedItems, $name, $color, $imei);
+            $brandId = $this->resolveBrandId($owner, $item, $distributedItems, $name, $color, $imei);
 
             // Match only inside this store: same product name in another
             // store is a different product with its own stock.
@@ -201,16 +200,19 @@ final class ReceivePurchaseStock
     }
 
     /**
-     * Resolve the item's brand to a brand row in the target store, creating
-     * it there if needed. The brand name comes from the store item itself,
-     * else from the matching owner-distribution line (same IMEI, or same
-     * product name + color). A representative brand_id from another store
-     * is never used directly — brands are per-store rows.
+     * Resolve the item's brand to the owner's shared brand row, creating
+     * it owner-wide if needed (find-or-create by owner + normalized
+     * name), so receiving the same brand into another store reuses the
+     * same row instead of duplicating it per store. The brand name
+     * comes from the store item itself, else from the matching
+     * owner-distribution line (same IMEI, or same product name +
+     * color). A brand_id hint is only trusted when it belongs to this
+     * owner.
      *
      * @param  array<string,mixed>  $item
      * @param  array<int,array<string,mixed>>  $distributedItems
      */
-    private function resolveBrandId(Owner $owner, Store $store, array $item, array $distributedItems, string $name, string $color, string $imei): ?string
+    private function resolveBrandId(Owner $owner, array $item, array $distributedItems, string $name, string $color, string $imei): ?string
     {
         $brandName = trim((string) ($item['brand'] ?? $item['brand_name'] ?? ''));
         $brandIdHint = trim((string) ($item['brand_id'] ?? ''));
@@ -231,12 +233,11 @@ final class ReceivePurchaseStock
         }
 
         if ($brandName === '' && $brandIdHint !== '') {
-            // Name missing but an id was carried: borrow that brand's name
-            // (owner-scoped, any of the owner's stores), then find/create
-            // the same-named brand in the target store below.
+            // Name missing but an id was carried: borrow that brand's
+            // name (owner-scoped), then find/create the owner's shared
+            // brand with that name below.
             $hinted = Brand::query()
-                ->withoutGlobalScope(TenantScope::class)
-                ->where('owner_id', $owner->id)
+                ->forOwner((string) $owner->id)
                 ->find($brandIdHint);
             $brandName = trim((string) ($hinted?->name ?? ''));
         }
@@ -246,18 +247,16 @@ final class ReceivePurchaseStock
         }
 
         $brand = Brand::query()
-            ->withoutGlobalScope(TenantScope::class)
             ->withTrashed()
-            ->where('owner_id', $owner->id)
-            ->where('store_id', $store->id)
-            ->whereRaw('LOWER(name) = ?', [mb_strtolower($brandName)])
+            ->forOwner((string) $owner->id)
+            ->whereRaw('LOWER(name) = ?', [Brand::normalizeName($brandName)])
             ->first();
 
         if ($brand === null) {
             $brand = Brand::query()->create([
                 'owner_id' => $owner->id,
-                'store_id' => $store->id,
-                'name' => $brandName,
+                'name' => Brand::cleanName($brandName),
+                'status' => 'active',
             ]);
         } elseif ($brand->trashed()) {
             $brand->restore();
