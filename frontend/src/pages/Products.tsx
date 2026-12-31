@@ -61,6 +61,7 @@ export default function Products() {
   const [page, setPage] = useState(1)
   const [deleteTarget, setDeleteTarget] = useState<ProductItem | null>(null)
   const [deleteRemarks, setDeleteRemarks] = useState('')
+  const [deleteQuantity, setDeleteQuantity] = useState(1)
   const [deleting, setDeleting] = useState(false)
 
   useEscapeClose(deleteTarget !== null, () => {
@@ -270,7 +271,7 @@ export default function Products() {
       setDeleting(true)
       await api(`/api/v1/products/${target.id}?store_id=${encodeURIComponent(target.store_id)}`, {
         method: 'DELETE',
-        body: JSON.stringify({ remarks: deleteRemarks.trim() }),
+        body: JSON.stringify({ remarks: deleteRemarks.trim(), quantity: deleteQuantity }),
       })
       // Refetch the page so totals/pagination stay server-true; step
       // back a page when the last row of a later page was deleted.
@@ -278,7 +279,9 @@ export default function Products() {
       else setReloadKey((key) => key + 1)
       setDeleteTarget(null)
       setDeleteRemarks('')
-      setMessage(`Product deleted. It is now in Super Admin's Deleted Products list.`)
+      setMessage(deleteQuantity < (target.stock_quantity ?? 0)
+        ? `${deleteQuantity} deleted from stock. ${(target.stock_quantity ?? 0) - deleteQuantity} remaining.`
+        : `Product deleted. It is now in Super Admin's Deleted Products list.`)
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Could not delete product.')
     } finally {
@@ -505,7 +508,7 @@ export default function Products() {
                     <td className="py-3 text-right">
                       <button
                         type="button"
-                        onClick={() => setDeleteTarget(item)}
+                        onClick={() => { setDeleteTarget(item); setDeleteQuantity(Math.max(1, item.stock_quantity ?? 1)) }}
                         className="rounded-lg bg-accent-coral/10 px-3 py-1 text-xs font-semibold text-accent-coral hover:bg-accent-coral/20"
                       >
                         Delete
@@ -530,8 +533,29 @@ export default function Products() {
               {deleteTarget.store_name ? <> from <strong className="text-ink-dark">{deleteTarget.store_name}</strong></> : null}?
               It will appear in Super Admin's Deleted Products list.
             </p>
+            {(deleteTarget.stock_quantity ?? 0) > 0 ? (
+              <div>
+                <label htmlFor="delete-quantity" className="text-sm font-medium text-ink-dark">
+                  Quantity to Delete <span className="text-text-muted">(Total Stock: {deleteTarget.stock_quantity})</span>
+                </label>
+                <input
+                  id="delete-quantity"
+                  type="number"
+                  min={1}
+                  max={deleteTarget.stock_quantity}
+                  value={deleteQuantity}
+                  onChange={(e) => setDeleteQuantity(Math.max(1, Math.min(deleteTarget.stock_quantity ?? 1, Number(e.target.value) || 1)))}
+                  className="mt-1.5 w-full rounded-xl border border-white/80 bg-white/80 px-3 py-2.5 text-sm text-ink-dark"
+                />
+                <p className="mt-1 text-xs text-text-muted">
+                  {deleteQuantity < (deleteTarget.stock_quantity ?? 0)
+                    ? `${(deleteTarget.stock_quantity ?? 0) - deleteQuantity} will remain in stock.`
+                    : 'All stock will be deleted and the product will move to Deleted Products.'}
+                </p>
+              </div>
+            ) : null}
             <div>
-              <label htmlFor="delete-remarks" className="text-sm font-medium text-ink-dark">
+              <label htmlFor="delete-remarks"  className="text-sm font-medium text-ink-dark">
                 Remarks <span className="text-accent-coral">*</span>
               </label>
               <textarea

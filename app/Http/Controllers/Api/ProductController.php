@@ -5,12 +5,19 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Actions\CreateProduct;
+use App\Actions\Stock\PostMovement;
 use App\Contracts\AuditLogger;
 use App\Http\Controllers\Controller;
 use App\Models\Manager;
 use App\Models\Owner;
 use App\Models\Product;
+use App\Models\SerializedUnit;
+use App\Models\StockAdjustment;
+use App\Models\StockBalance;
 use App\Models\Store;
+use App\Services\JournalService;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use App\Services\BarcodeResolver;
 use App\Support\ListPagination;
 use App\Support\ProductListQuery;
@@ -25,6 +32,8 @@ final class ProductController extends Controller
         private readonly CreateProduct $createProduct,
         private readonly BarcodeResolver $barcodeResolver,
         private readonly AuditLogger $auditLogger,
+        private readonly PostMovement $postMovement,
+        private readonly JournalService $journal,
     ) {
     }
 
@@ -180,6 +189,7 @@ final class ProductController extends Controller
     {
         $validated = $request->validate([
             'remarks' => ['required', 'string', 'max:2000'],
+            'quantity' => ['nullable', 'integer', 'min:1'],
         ]);
 
         // Owner can delete in any of their stores; a manager only in their own store.
@@ -187,6 +197,62 @@ final class ProductController extends Controller
         $item = Product::query()->withoutGlobalScopes()->where('store_id', $store->id)->findOrFail($product);
 
         $user = $request->user();
+        $stock = (int) (StockBalance::query()->withoutGlobalScopes()
+            ->where('store_id', $store->id)->where('product_id', $item->id)
+            ->value('quantity_on_hand') ?? 0);
+        $quantity = $validated['quantity'] ?? null;
+
+        if ($quantity !== null && $stock > 0 && $quantity > $stock) {
+            throw ValidationException::withMessages([
+                'quantity' => ["Only {$stock} in stock; cannot delete {$quantity}."],
+            ]);
+        }
+
+        // Partial delete: remove only the chosen quantity from
+        // stock; the product stays in the Stock List.
+        if ($quantity !== null && $stock > 0 && $quantity < $stock) {
+            DB::transaction(function () use ($item, $store, $user, $quantity, $validated): void {
+                $unitCost = (string) (StockBalance::query()->withoutGlobalScopes()
+                    ->where('store_id', $store->id)->where('product_id', $item->id)
+                    ->value('weighted_average_cost') ?? $item->purchase_price ?? '0');
+                $adjustment = StockAdjustment::query()->withoutGlobalScopes()->create([
+                    'owner_id' => $item->owner_id,
+                    'store_id' => $store->id,
+                    'product_id' => $item->id,
+                    'requested_by_id' => $user?->id,
+                    'requested_by_type' => $user instanceof Manager ? 'manager' : 'owner',
+                    'approved_by_id' => $user instanceof Owner ? $user->id : null,
+                    'quantity_delta' => -$quantity,
+                    'reason' => 'Stock deleted: '.trim($validated['remarks']),
+                    'status' => 'approved',
+                    'approved_at' => now(),
+                ]);
+                $this->postMovement->execute('adjustment_out', $item, $quantity, 'stock_adjustment', $adjustment->id, [
+                    'reason' => $adjustment->reason,
+                ]);
+                SerializedUnit::query()->withoutGlobalScopes()
+                    ->where('product_id', $item->id)->where('status', 'in_stock')
+                    ->limit($quantity)->update(['status' => 'deleted']);
+                $this->journal->postStockAdjustment($adjustment, $store, -$quantity, $unitCost, [
+                    'created_by' => (string) ($user?->id ?? ''),
+                    'created_by_type' => $user instanceof Manager ? 'manager' : 'owner',
+                ]);
+                $this->auditLogger->record('product.stock_deleted', 'product', $item->id, ['name' => $item->name], [
+                    'store_id' => $store->id,
+                    'quantity' => $quantity,
+                    'remarks' => trim($validated['remarks']),
+                    'deleted_by' => $user?->name,
+                    'deleted_by_role' => $user instanceof Manager ? 'manager' : 'owner',
+                ]);
+            });
+
+            return response()->json([
+                'message' => "{$quantity} deleted from stock.",
+                'deleted_quantity' => $quantity,
+                'remaining_stock' => $stock - $quantity,
+            ]);
+        }
+
         $item->update([
             'deletion_remarks' => trim($validated['remarks']),
             'deleted_by_name' => $user?->name ?? 'Unknown',
